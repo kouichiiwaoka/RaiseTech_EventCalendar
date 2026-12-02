@@ -1,0 +1,36 @@
+# macOS metadata
+.DS_Store
+
+# Local credentials
+.env
+.env.*
+!.env.example
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# Terraform（state・変数ファイルには秘密が入ることがあるためコミットしない。.terraform.lock.hcl はコミットする）
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+*.tfplan
+# terraform plan -out=tfplan で作る計画ファイル（拡張子なし）。秘密の値が平文で入ることがある
+infra/terraform/tfplan
+terraform.tfvars
+
+# Obsidian の作業状態
+.obsidian/workspace*.json
+
+# 依存関係・ビルド成果物（スタック決定後に見直す）
+node_modules/
+dist/
+build/
+.gradle/
