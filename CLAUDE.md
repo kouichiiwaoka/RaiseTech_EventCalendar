@@ -8,7 +8,7 @@
 
 ## プロジェクト概要
 - イベントカレンダーアプリを開発し、AWS上に公開する。
-- 技術スタックは Go（APIとMCPサーバー）、Vue 3 ＋ TypeScript、MySQL 8.4、AWS（CloudFront・EC2・RDS）、Terraform。詳細は [技術構成書](技術構成書.md) が正本。
+- 技術スタックは Go（APIとMCPサーバー）、Vue 3 ＋ TypeScript、MySQL 9.7、AWS（CloudFront・EC2・RDS）、Terraform。詳細は [技術構成書](技術構成書.md) が正本。
 
 ## Git操作・開発フロー
 Git操作の許可と禁止、Issue・ブランチ・コミット・PR・マージ・ブランチ整理のルールは [Git運用.md](運用/Git運用.md) が正本。必ず従う。
