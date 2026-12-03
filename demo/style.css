@@ -1,0 +1,502 @@
+/* イベントカレンダー 静的デモ（画面設計書 第4章 SCR-01 月表示） */
+
+/* カテゴリの色（画面設計書 4.4） */
+:root {
+  --red: #C62828;
+  --orange: #B45309;
+  --green: #2E7D32;
+  --teal: #00796B;
+  --blue: #1565C0;
+  --indigo: #3949AB;
+  --purple: #7B1FA2;
+  --pink: #AD1457;
+  --gray: #616161;
+
+  --line: #dadce0;
+  --text: #202124;
+  --muted: #9aa0a6;
+  --accent: #1565C0;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: var(--text);
+  background: #fff;
+}
+
+/* ヘッダー */
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.header-left,
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.period {
+  margin: 0 0 0 12px;
+  font-size: 22px;
+  font-weight: normal;
+}
+
+.btn {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+.btn:hover { background: #f1f3f4; }
+.btn-icon { padding: 6px 10px; }
+.btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.btn-primary:hover { background: #0d47a1; }
+
+.view-switch { display: flex; }
+.view-switch .btn { border-radius: 0; margin-left: -1px; }
+.view-switch .btn:first-child { border-radius: 6px 0 0 6px; }
+.view-switch .btn:last-child { border-radius: 0 6px 6px 0; }
+.view-switch .is-active {
+  background: #e8f0fe;
+  color: var(--accent);
+  font-weight: bold;
+}
+
+/* 月表示 */
+.month { padding: 0 24px 24px; }
+
+.weekdays,
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+.weekdays div {
+  padding: 8px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #5f6368;
+}
+.weekdays .sun { color: var(--red); }
+.weekdays .sat { color: var(--blue); }
+
+.grid {
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+.day {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 120px;
+  padding: 4px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.day:hover { background: #fafafa; }
+
+.date {
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  line-height: 26px;
+  text-align: center;
+  font-size: 13px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.other .date { color: var(--muted); }
+/* 今日は丸で囲んで強調 */
+.today .date {
+  background: var(--accent);
+  color: #fff;
+  font-weight: bold;
+}
+
+/* 予定 */
+.ev {
+  display: block;
+  padding: 1px 4px;
+  font-size: 12px;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+/* 時刻付き予定だけ薄い灰色の背景にする（帯の色を上書きしない） */
+.ev:not(.bar):hover { background: #f1f3f4; }
+
+/* 終日・複数日の予定：色の帯に白文字。ホバー時は少し暗くして色を保つ */
+.bar { color: #fff; }
+.bar:hover { filter: brightness(0.85); }
+
+/* 時刻付き予定：カテゴリ色の印 */
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+
+.more {
+  padding: 1px 4px;
+  font-size: 12px;
+  color: #5f6368;
+  cursor: pointer;
+}
+.more:hover { text-decoration: underline; }
+
+/* 色の割り当て（帯は背景、印は丸） */
+.red    { background: var(--red); }
+.orange { background: var(--orange); }
+.green  { background: var(--green); }
+.teal   { background: var(--teal); }
+.blue   { background: var(--blue); }
+.indigo { background: var(--indigo); }
+.purple { background: var(--purple); }
+.pink   { background: var(--pink); }
+.gray   { background: var(--gray); }
+
+/* ===== MDL-01 予定詳細（画面設計書 第5章） =====
+   app.js が hidden 属性を付け外しして開閉する */
+.modal[hidden] { display: none; }
+.modal {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 外側（背景）を押すと閉じる */
+.modal-bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.modal-box {
+  position: relative;
+  width: 420px;
+  padding: 20px 24px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.modal-title {
+  margin: 0 32px 12px 0;
+  font-size: 20px;
+}
+.modal-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 30px;
+  height: 30px;
+  line-height: 30px;
+  text-align: center;
+  border-radius: 50%;
+  color: #5f6368;
+  text-decoration: none;
+  font-size: 18px;
+}
+.modal-close:hover { background: #f1f3f4; }
+
+.modal-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.modal-body p { margin: 0 0 8px; }
+.modal-body .label { color: #5f6368; }
+.modal-body .note { white-space: pre-line; }
+.modal-body .dot { width: 10px; height: 10px; }
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.btn-danger { color: var(--red); }
+
+/* ボタンとして作った日付・予定・他N件の既定の見た目を消す */
+/* 背景の打ち消しは帯（.bar）以外に限る。帯は色の背景を保つ */
+.date, .more, .ev, .modal-close, .tg-dayhead { border: none; }
+.date, .more, .ev:not(.bar), .modal-close, .tg-dayhead {
+  background: none;
+}
+.date, .more, .ev, .modal-close, .tg-dayhead {
+  font: inherit;
+  text-align: left;
+}
+.date { text-align: center; font-size: 13px; padding: 0; }
+.ev, .more { font-size: 12px; }
+.date:hover { background: #f1f3f4; }
+.today .date:hover { background: #0d47a1; }
+.ev { width: 100%; }
+.bar { background-clip: padding-box; }
+.modal-close { cursor: pointer; padding: 0; text-align: center; }
+.more { align-self: flex-start; }
+
+/* ===== 週表示・日表示（画面設計書 4.3） ===== */
+.tg {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 60px);
+  padding: 0 24px 16px;
+}
+.tg-row {
+  display: grid;
+  grid-template-columns: 56px repeat(var(--cols), 1fr);
+}
+.tg-head { border-bottom: 1px solid var(--line); }
+.tg-dayhead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+  color: #5f6368;
+}
+button.tg-dayhead { cursor: pointer; }
+button.tg-dayhead:hover .num { background: #f1f3f4; }
+.tg-dayhead .wd { font-size: 12px; }
+.tg-dayhead .num {
+  width: 36px;
+  height: 36px;
+  line-height: 36px;
+  text-align: center;
+  border-radius: 50%;
+  font-size: 20px;
+  color: var(--text);
+}
+.tg-dayhead.today .num,
+button.tg-dayhead.today:hover .num {
+  background: var(--accent);
+  color: #fff;
+  font-weight: bold;
+}
+
+/* 終日欄 */
+.tg-allday {
+  min-height: 28px;
+  border-bottom: 2px solid var(--line);
+}
+.tg-label {
+  padding: 4px 6px 0 0;
+  font-size: 11px;
+  color: #5f6368;
+  text-align: right;
+}
+.tg-lanes {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), 1fr);
+  grid-auto-rows: 22px;
+  gap: 2px 0;
+  padding: 3px 0;
+}
+.tg-lanes .ev { width: auto; margin: 0 2px; }
+
+/* 時間軸（縦スクロール） */
+.tg-scroll {
+  flex: 1;
+  overflow-y: auto;
+}
+/* 上端の時刻の文字が切れないよう、時間軸の上に少し余白を取る */
+.tg-body { position: relative; margin-top: 10px; }
+.tg-axis { position: relative; }
+.tg-axis span {
+  position: absolute;
+  right: 8px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: #5f6368;
+}
+.tg-col {
+  position: relative;
+  border-left: 1px solid var(--line);
+  /* 1時間ごとの横線 */
+  background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 100% 48px;
+}
+.tg-col:last-child { border-right: 1px solid var(--line); }
+
+.tg-ev {
+  position: absolute;
+  margin-left: 2px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid #fff;
+  border-radius: 4px;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.tg-ev:hover { filter: brightness(0.85); z-index: 2; }
+.tg-ev b, .tg-ev span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg-ev span { opacity: 0.9; }
+
+/* 現在時刻の線 */
+.now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--red);
+  z-index: 3;
+  pointer-events: none;
+}
+.now-line::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+}
+
+/* ===== モーダルの共通部品（MDL-02〜09） ===== */
+.modal-box.wide { width: 560px; }
+.modal-box { max-height: calc(100vh - 48px); overflow-y: auto; }
+.hint { color: #5f6368; font-size: 13px; margin: 0 0 12px; }
+.form-error {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fdecea;
+  color: var(--red);
+}
+.btn-sm { padding: 3px 10px; font-size: 13px; }
+.btn-danger-fill { border-color: var(--red); background: var(--red); color: #fff; }
+.btn-danger-fill:hover { background: #8e1c1c; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+.radios { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.radios label { display: flex; align-items: center; gap: 6px; }
+
+/* 予定の追加・編集フォーム */
+.form .field {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  align-items: start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.form .field[hidden], .form .rep[hidden], .form [hidden] { display: none; }
+.fl { padding-top: 6px; font-size: 13px; color: #5f6368; }
+.req { color: var(--red); margin-left: 2px; }
+.form input:not([type=checkbox]):not([type=radio]), .form select, .form textarea,
+.cat-add input, .cat-edit-row input {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+}
+.form #f-title, .form textarea { width: 100%; }
+.form textarea { resize: vertical; }
+.form .count { width: 70px; }
+.check { display: flex; align-items: center; gap: 6px; }
+.days { display: flex; gap: 10px; flex-wrap: wrap; }
+.days label { display: flex; align-items: center; gap: 3px; }
+.err { margin: 4px 0 0; color: var(--red); font-size: 12px; min-height: 0; }
+.err:empty { display: none; }
+
+/* カテゴリ管理 */
+.cat-list, .trash-list { list-style: none; margin: 0; padding: 0; }
+.cat-row, .trash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cat-row.editing { flex-direction: column; align-items: stretch; }
+.cat-name { flex: 1; }
+.cat-edit-row { display: flex; gap: 8px; }
+.cat-edit-row input { flex: 1; }
+.empty { padding: 12px 0; color: #5f6368; }
+.cat-add h3 { margin: 16px 0 8px; font-size: 15px; }
+.cat-add .field { display: grid; grid-template-columns: 50px 1fr; gap: 8px; margin-bottom: 8px; }
+.cat-add input { width: 100%; }
+.swatches { display: flex; gap: 8px; padding-top: 4px; }
+.swatch { cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; }
+.swatch i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.swatch input:checked + i { box-shadow: 0 0 0 2px var(--text); }
+.swatch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ゴミ箱 */
+.trash-row > div { flex: 1; }
+.trash-title { font-size: 14px; }
+.trash-sub { margin-top: 2px; font-size: 12px; color: #5f6368; }
+
+/* 予定フォームのカテゴリのプルダウン（色の印＋名前） */
+.dropdown { position: relative; display: inline-block; }
+.dd-btn {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 200px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.dd-btn:hover { background: #f8f9fa; }
+.dd-name { flex: 1; }
+.dd-arrow { margin-left: 8px; font-size: 10px; color: #5f6368; }
+.dd-list {
+  position: fixed;
+  z-index: 100;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+.dd-list:focus { outline: none; }
+.dd-item { display: flex; align-items: center; gap: 2px; padding: 5px 10px; font-size: 14px; cursor: pointer; }
+.dd-item.active { background: #e8f0fe; }
+.dd-item[aria-selected="true"] { font-weight: bold; }
