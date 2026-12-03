@@ -1,0 +1,29 @@
+# ローカル開発用のMySQL。接続情報は .env から読み込む（.env.example をコピーして作る）。
+services:
+  mysql:
+    image: mysql:9.7.4
+    container_name: raisetech-eventcal-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?.env に MYSQL_ROOT_PASSWORD を設定してください}
+      MYSQL_DATABASE: ${EVENTCAL_DB_NAME:?.env に EVENTCAL_DB_NAME を設定してください}
+      MYSQL_USER: ${EVENTCAL_DB_USER:?.env に EVENTCAL_DB_USER を設定してください}
+      MYSQL_PASSWORD: ${EVENTCAL_DB_PASSWORD:?.env に EVENTCAL_DB_PASSWORD を設定してください}
+      TZ: Asia/Tokyo
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+09:00
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # パスワードはコンテナ内の環境変数で渡し、コマンドの引数に直接書かない
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -u root --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+volumes:
+  mysql-data:

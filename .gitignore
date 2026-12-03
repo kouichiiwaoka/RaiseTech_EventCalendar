@@ -29,7 +29,10 @@ terraform.tfvars
 # Obsidian の作業状態
 .obsidian/workspace*.json
 
-# 依存関係・ビルド成果物（スタック決定後に見直す）
+# Go のビルド成果物
+backend/bin/
+
+# 依存関係・ビルド成果物（フロントエンド導入時に見直す）
 node_modules/
 dist/
 build/
