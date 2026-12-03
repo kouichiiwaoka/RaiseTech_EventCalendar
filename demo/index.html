@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>イベントカレンダー（デモ）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 画面設計書 4.1 共通の構成：ヘッダー -->
+  <header class="header">
+    <div class="header-left">
+      <button class="btn" id="btn-today">今日</button>
+      <button class="btn btn-icon" id="btn-prev" aria-label="前へ">&lt;</button>
+      <button class="btn btn-icon" id="btn-next" aria-label="次へ">&gt;</button>
+      <h1 class="period" id="period"></h1>
+    </div>
+    <div class="header-right">
+      <div class="view-switch" role="group" aria-label="表示の切り替え">
+        <button class="btn" data-view="month">月</button>
+        <button class="btn" data-view="week">週</button>
+        <button class="btn" data-view="day">日</button>
+      </div>
+      <button class="btn" id="btn-category">カテゴリ</button>
+      <button class="btn" id="btn-trash">ゴミ箱</button>
+      <button class="btn btn-primary" id="btn-add">＋予定を追加</button>
+    </div>
+  </header>
+
+  <!-- 表示領域（月・週・日表示を app.js が描く）。モーダルも app.js が作る -->
+  <main id="view"></main>
+
+  <script src="app.js"></script>
+</body>
+</html>
