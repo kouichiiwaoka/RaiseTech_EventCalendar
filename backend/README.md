@@ -11,8 +11,7 @@
 - 削除した予定はゴミ箱へ移り、30日以内なら元に戻せます。30日を過ぎた予定は、起動時とその後1日ごとに完全に削除します。
 
 - 予定のタイトル・説明をキーワードで検索できます（期間の指定は任意）。
-
-MCPサーバーは未実装です。
+- MCPサーバー（`cmd/mcp`）で、Claude Codeから予定の参照・登録・編集・削除・復元と、カテゴリの一覧の取得ができます（下記「MCPサーバー」）。
 
 ## 必要なもの
 
@@ -31,6 +30,7 @@ MCPサーバーは未実装です。
 | `EVENTCAL_DB_PASSWORD` | Compose・バックエンド | 上のユーザーのパスワード | なし（必須） |
 | `EVENTCAL_DB_HOST` / `EVENTCAL_DB_PORT` | バックエンド | DBの接続先 | `127.0.0.1` / `3306` |
 | `EVENTCAL_API_ADDR` | バックエンド | APIの待ち受けアドレス | `127.0.0.1:8081` |
+| `EVENTCAL_API_BASE_URL` | MCPサーバー | 接続先のAPI（`http://` または `https://`）。MCPサーバーの登録時に指定し、`.env` には書きません | `http://127.0.0.1:8081` |
 
 `.env` の例（値は架空です）：
 
@@ -188,6 +188,41 @@ curl http://127.0.0.1:8081/api/health
 
 - 編集では本文の検証を先に行うため、存在しないIDでも本文に誤りがあれば400を返します。
 
+## MCPサーバー
+
+Claude Codeから起動され、標準入出力で通信します（ネットワークで待ち受けません）。DBには接続せず、上記のAPIを呼び出します。ツールの一覧は[機能仕様書](../機能仕様書.md)第3.2節、各ツールの入力項目はClaude Codeに表示される説明を参照してください。
+
+### 登録
+
+`backend/` でビルドし、できた実行ファイルをClaude Codeに登録します。接続先は `-e` で指定します（省略するとローカルの `http://127.0.0.1:8081`）。
+
+```sh
+go build -o bin/eventcal-mcp ./cmd/mcp
+claude mcp add eventcal -e EVENTCAL_API_BASE_URL=http://127.0.0.1:8081 -- "$PWD/bin/eventcal-mcp"
+claude mcp list            # eventcal が Connected になる
+```
+
+- AWS上の公開環境を使う場合は、`EVENTCAL_API_BASE_URL` に公開環境のURL（`https://xxxx.cloudfront.net` など）を指定して登録し直します（`claude mcp remove eventcal` の後に `add`）。
+- 使う前に、接続先のバックエンドを起動しておきます。
+
+### ツールとAPIの対応
+
+| ツール | 呼び出すAPI |
+|---|---|
+| `list_events` | `GET /api/events` |
+| `search_events` | `GET /api/events/search` |
+| `get_event` | `GET /api/events/{id}` |
+| `list_categories` | `GET /api/categories` |
+| `create_event` | `POST /api/events` |
+| `update_event` | `PUT /api/events/{id}`（`occurrence` 指定時は「この予定のみ」） |
+| `delete_event` | `GET /api/events/{id}` で取得してから `DELETE /api/events/{id}`。取得に失敗した場合は削除しない |
+| `list_deleted_events` | `GET /api/trash` |
+| `restore_event` | `POST /api/events/{id}/restore` |
+
+- 応答はAPIのJSONをそのまま返します。`update_event` は全項目が必須です（APIの編集と同じく全項目を置き換えるため）。
+- エラーは、先頭の `[入力の誤り]`（400。`fields` の理由を含む）、`[対象が存在しない]`（404。`occurrence` の形式違いを含む）、`[要求が受け付けられなかった]`（その他の4xx）、`[接続できない]`、`[結果が不明]`（変更ツールで送信後に応答が無い。参照ツールで反映を確認する）、`[サーバーのエラー]`（5xx。本文は転送しない）で区別します。
+- ログは標準エラーに、起動時の接続先だけを出します。
+
 ## 開発で使うコマンド
 
 `backend/` で実行します。
@@ -217,7 +252,9 @@ curl http://127.0.0.1:8081/api/health
 ```text
 backend/
 ├── cmd/api/           APIサーバーの入口（起動・マイグレーション適用）
+├── cmd/mcp/           MCPサーバーの入口（標準入出力）
 ├── internal/api/      HTTPのハンドラーとエラー応答
+├── internal/mcpserver/ MCPのツール定義とAPIの呼び出し
 ├── internal/category/ カテゴリ名の正規化と入力検証
 ├── internal/event/    予定の入力の正規化と検証、日時の形式
 ├── internal/dbconn/   MySQLの接続文字列の組み立て
@@ -225,6 +262,7 @@ backend/
 │   └── queries/       sqlcに渡すSQL
 ├── migrations/        gooseのSQLファイル（実行ファイルに埋め込む）
 ├── sqlc.yaml          sqlcの設定
+├── bin/               ビルドした実行ファイル（コミットしない）
 ├── go.mod / go.sum    本体の依存
 └── tools.mod / tools.sum  sqlcの版の固定
 ```
