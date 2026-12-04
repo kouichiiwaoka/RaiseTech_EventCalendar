@@ -5,6 +5,7 @@ import {
   monthGridDates,
   shiftPeriod,
   todayInTokyo,
+  minutesInTokyo,
   type CalendarDate,
 } from '../date'
 
@@ -92,5 +93,19 @@ describe('formatPeriod', () => {
 
   it('年をまたぐ週は後ろの日付にも年を書く', () => {
     expect(formatPeriod(d(2027, 1, 1), 'week')).toBe('2026年12月27日〜2027年1月2日')
+  })
+})
+
+describe('minutesInTokyo', () => {
+  const originalTz = process.env.TZ
+  afterEach(() => {
+    process.env.TZ = originalTz
+  })
+  it('PCのタイムゾーンがUTCでも、日本時間の0時からの分を返す', () => {
+    process.env.TZ = 'UTC'
+    // UTC 15:30 = 日本時間 翌日 0:30
+    expect(minutesInTokyo(new Date('2026-12-05T15:30:00Z'))).toBe(30)
+    expect(todayInTokyo(new Date('2026-12-05T15:30:00Z'))).toEqual(d(2026, 12, 6))
+    expect(minutesInTokyo(new Date('2026-12-05T14:59:00Z'))).toBe(1439)
   })
 })
