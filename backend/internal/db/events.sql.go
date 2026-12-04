@@ -12,17 +12,23 @@ import (
 )
 
 const createEvent = `-- name: CreateEvent :execlastid
-INSERT INTO events (title, description, all_day, start_at, end_at, category_id)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO events (title, description, all_day, start_at, end_at, category_id,
+                    repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateEventParams struct {
-	Title       string
-	Description sql.NullString
-	AllDay      bool
-	StartAt     time.Time
-	EndAt       time.Time
-	CategoryID  sql.NullInt64
+	Title          string
+	Description    sql.NullString
+	AllDay         bool
+	StartAt        time.Time
+	EndAt          time.Time
+	CategoryID     sql.NullInt64
+	RepeatType     EventsRepeatType
+	RepeatWeekdays NullEventsRepeatWeekdays
+	RepeatEndType  NullEventsRepeatEndType
+	RepeatUntil    sql.NullTime
+	RepeatCount    sql.NullInt16
 }
 
 func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (int64, error) {
@@ -33,6 +39,11 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (int64
 		arg.StartAt,
 		arg.EndAt,
 		arg.CategoryID,
+		arg.RepeatType,
+		arg.RepeatWeekdays,
+		arg.RepeatEndType,
+		arg.RepeatUntil,
+		arg.RepeatCount,
 	)
 	if err != nil {
 		return 0, err
@@ -40,27 +51,34 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (int64
 	return result.LastInsertId()
 }
 
-const getActiveSingleEvent = `-- name: GetActiveSingleEvent :one
-SELECT id, title, description, all_day, start_at, end_at, category_id
-FROM events
-WHERE id = ?
-  AND deleted_at IS NULL
-  AND repeat_type = 'none'
+const deleteException = `-- name: DeleteException :exec
+DELETE FROM event_exceptions WHERE id = ?
 `
 
-type GetActiveSingleEventRow struct {
-	ID          uint64
-	Title       string
-	Description sql.NullString
-	AllDay      bool
-	StartAt     time.Time
-	EndAt       time.Time
-	CategoryID  sql.NullInt64
+// 変更内容のない回の復元では、行ごと消してその回を元に戻す（第4.5節）。
+func (q *Queries) DeleteException(ctx context.Context, id uint64) error {
+	_, err := q.db.ExecContext(ctx, deleteException, id)
+	return err
 }
 
-func (q *Queries) GetActiveSingleEvent(ctx context.Context, id uint64) (GetActiveSingleEventRow, error) {
-	row := q.db.QueryRowContext(ctx, getActiveSingleEvent, id)
-	var i GetActiveSingleEventRow
+const deleteExceptionsOfEvent = `-- name: DeleteExceptionsOfEvent :exec
+DELETE FROM event_exceptions WHERE event_id = ?
+`
+
+// 規則か開始日時を変えたとき、ゴミ箱にある回も含めて例外を破棄する（第4.3節）。
+func (q *Queries) DeleteExceptionsOfEvent(ctx context.Context, eventID uint64) error {
+	_, err := q.db.ExecContext(ctx, deleteExceptionsOfEvent, eventID)
+	return err
+}
+
+const getActiveEvent = `-- name: GetActiveEvent :one
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE id = ? AND deleted_at IS NULL
+`
+
+func (q *Queries) GetActiveEvent(ctx context.Context, id uint64) (Event, error) {
+	row := q.db.QueryRowContext(ctx, getActiveEvent, id)
+	var i Event
 	err := row.Scan(
 		&i.ID,
 		&i.Title,
@@ -69,55 +87,243 @@ func (q *Queries) GetActiveSingleEvent(ctx context.Context, id uint64) (GetActiv
 		&i.StartAt,
 		&i.EndAt,
 		&i.CategoryID,
+		&i.RepeatType,
+		&i.RepeatWeekdays,
+		&i.RepeatEndType,
+		&i.RepeatUntil,
+		&i.RepeatCount,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
-const listSingleEventsInRange = `-- name: ListSingleEventsInRange :many
-
-SELECT id, title, description, all_day, start_at, end_at, category_id
-FROM events
-WHERE deleted_at IS NULL
-  AND repeat_type = 'none'
-  AND start_at < ?
-  AND end_at > ?
-ORDER BY start_at, id
+const getActiveEventForUpdate = `-- name: GetActiveEventForUpdate :one
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE id = ? AND deleted_at IS NULL
+FOR UPDATE
 `
 
-type ListSingleEventsInRangeParams struct {
-	RangeEnd   time.Time
-	RangeStart time.Time
+// 規則の変更と「この予定のみ」の操作が同時に行われても、無効な例外が残らないよう親の行をロックする。
+func (q *Queries) GetActiveEventForUpdate(ctx context.Context, id uint64) (Event, error) {
+	row := q.db.QueryRowContext(ctx, getActiveEventForUpdate, id)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Description,
+		&i.AllDay,
+		&i.StartAt,
+		&i.EndAt,
+		&i.CategoryID,
+		&i.RepeatType,
+		&i.RepeatWeekdays,
+		&i.RepeatEndType,
+		&i.RepeatUntil,
+		&i.RepeatCount,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
-type ListSingleEventsInRangeRow struct {
-	ID          uint64
-	Title       string
-	Description sql.NullString
-	AllDay      bool
-	StartAt     time.Time
-	EndAt       time.Time
-	CategoryID  sql.NullInt64
+const getException = `-- name: GetException :one
+SELECT id, event_id, original_start_at, deleted_at, title, description, all_day, start_at, end_at, category_id, created_at, updated_at FROM event_exceptions
+WHERE event_id = ? AND original_start_at = ?
+`
+
+type GetExceptionParams struct {
+	EventID         uint64
+	OriginalStartAt time.Time
 }
 
-// 繰り返し・ゴミ箱は未実装のため、有効（deleted_at IS NULL）な単発の予定（repeat_type = 'none'）だけを扱う。
-// 期間に重なる予定（データベース設計書 第4.1節）。range_end はその時刻を含まない。
-func (q *Queries) ListSingleEventsInRange(ctx context.Context, arg ListSingleEventsInRangeParams) ([]ListSingleEventsInRangeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSingleEventsInRange, arg.RangeEnd, arg.RangeStart)
+func (q *Queries) GetException(ctx context.Context, arg GetExceptionParams) (EventException, error) {
+	row := q.db.QueryRowContext(ctx, getException, arg.EventID, arg.OriginalStartAt)
+	var i EventException
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.OriginalStartAt,
+		&i.DeletedAt,
+		&i.Title,
+		&i.Description,
+		&i.AllDay,
+		&i.StartAt,
+		&i.EndAt,
+		&i.CategoryID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getTrashEventForUpdate = `-- name: GetTrashEventForUpdate :one
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE id = ? AND deleted_at >= NOW() - INTERVAL 30 DAY
+FOR UPDATE
+`
+
+func (q *Queries) GetTrashEventForUpdate(ctx context.Context, id uint64) (Event, error) {
+	row := q.db.QueryRowContext(ctx, getTrashEventForUpdate, id)
+	var i Event
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Description,
+		&i.AllDay,
+		&i.StartAt,
+		&i.EndAt,
+		&i.CategoryID,
+		&i.RepeatType,
+		&i.RepeatWeekdays,
+		&i.RepeatEndType,
+		&i.RepeatUntil,
+		&i.RepeatCount,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getTrashExceptionForUpdate = `-- name: GetTrashExceptionForUpdate :one
+SELECT id, event_id, original_start_at, deleted_at, title, description, all_day, start_at, end_at, category_id, created_at, updated_at FROM event_exceptions
+WHERE event_id = ? AND original_start_at = ?
+  AND deleted_at >= NOW() - INTERVAL 30 DAY
+FOR UPDATE
+`
+
+type GetTrashExceptionForUpdateParams struct {
+	EventID         uint64
+	OriginalStartAt time.Time
+}
+
+func (q *Queries) GetTrashExceptionForUpdate(ctx context.Context, arg GetTrashExceptionForUpdateParams) (EventException, error) {
+	row := q.db.QueryRowContext(ctx, getTrashExceptionForUpdate, arg.EventID, arg.OriginalStartAt)
+	var i EventException
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.OriginalStartAt,
+		&i.DeletedAt,
+		&i.Title,
+		&i.Description,
+		&i.AllDay,
+		&i.StartAt,
+		&i.EndAt,
+		&i.CategoryID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertExceptionContent = `-- name: InsertExceptionContent :exec
+INSERT INTO event_exceptions (event_id, original_start_at, title, description, all_day, start_at, end_at, category_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertExceptionContentParams struct {
+	EventID         uint64
+	OriginalStartAt time.Time
+	Title           sql.NullString
+	Description     sql.NullString
+	AllDay          sql.NullBool
+	StartAt         sql.NullTime
+	EndAt           sql.NullTime
+	CategoryID      sql.NullInt64
+}
+
+func (q *Queries) InsertExceptionContent(ctx context.Context, arg InsertExceptionContentParams) error {
+	_, err := q.db.ExecContext(ctx, insertExceptionContent,
+		arg.EventID,
+		arg.OriginalStartAt,
+		arg.Title,
+		arg.Description,
+		arg.AllDay,
+		arg.StartAt,
+		arg.EndAt,
+		arg.CategoryID,
+	)
+	return err
+}
+
+const insertExceptionDeleted = `-- name: InsertExceptionDeleted :exec
+INSERT INTO event_exceptions (event_id, original_start_at, deleted_at)
+VALUES (?, ?, NOW())
+`
+
+type InsertExceptionDeletedParams struct {
+	EventID         uint64
+	OriginalStartAt time.Time
+}
+
+func (q *Queries) InsertExceptionDeleted(ctx context.Context, arg InsertExceptionDeletedParams) error {
+	_, err := q.db.ExecContext(ctx, insertExceptionDeleted, arg.EventID, arg.OriginalStartAt)
+	return err
+}
+
+const listActiveChangedExceptionsInRange = `-- name: ListActiveChangedExceptionsInRange :many
+SELECT x.id, x.event_id, x.original_start_at, x.deleted_at, x.title, x.description, x.all_day, x.start_at, x.end_at, x.category_id, x.created_at, x.updated_at, e.id, e.title, e.description, e.all_day, e.start_at, e.end_at, e.category_id, e.repeat_type, e.repeat_weekdays, e.repeat_end_type, e.repeat_until, e.repeat_count, e.deleted_at, e.created_at, e.updated_at
+FROM event_exceptions x
+JOIN events e ON e.id = x.event_id
+WHERE e.deleted_at IS NULL
+  AND x.deleted_at IS NULL
+  AND x.title IS NOT NULL
+  AND x.start_at < ?
+  AND x.end_at > ?
+`
+
+type ListActiveChangedExceptionsInRangeParams struct {
+	RangeEnd   sql.NullTime
+	RangeStart sql.NullTime
+}
+
+type ListActiveChangedExceptionsInRangeRow struct {
+	EventException EventException
+	Event          Event
+}
+
+// 変更した回のうち期間に重なるもの（第4.2節 手順3・4）。親もその回も削除されていないものに限る。
+func (q *Queries) ListActiveChangedExceptionsInRange(ctx context.Context, arg ListActiveChangedExceptionsInRangeParams) ([]ListActiveChangedExceptionsInRangeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveChangedExceptionsInRange, arg.RangeEnd, arg.RangeStart)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSingleEventsInRangeRow
+	var items []ListActiveChangedExceptionsInRangeRow
 	for rows.Next() {
-		var i ListSingleEventsInRangeRow
+		var i ListActiveChangedExceptionsInRangeRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.Title,
-			&i.Description,
-			&i.AllDay,
-			&i.StartAt,
-			&i.EndAt,
-			&i.CategoryID,
+			&i.EventException.ID,
+			&i.EventException.EventID,
+			&i.EventException.OriginalStartAt,
+			&i.EventException.DeletedAt,
+			&i.EventException.Title,
+			&i.EventException.Description,
+			&i.EventException.AllDay,
+			&i.EventException.StartAt,
+			&i.EventException.EndAt,
+			&i.EventException.CategoryID,
+			&i.EventException.CreatedAt,
+			&i.EventException.UpdatedAt,
+			&i.Event.ID,
+			&i.Event.Title,
+			&i.Event.Description,
+			&i.Event.AllDay,
+			&i.Event.StartAt,
+			&i.Event.EndAt,
+			&i.Event.CategoryID,
+			&i.Event.RepeatType,
+			&i.Event.RepeatWeekdays,
+			&i.Event.RepeatEndType,
+			&i.Event.RepeatUntil,
+			&i.Event.RepeatCount,
+			&i.Event.DeletedAt,
+			&i.Event.CreatedAt,
+			&i.Event.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -132,26 +338,377 @@ func (q *Queries) ListSingleEventsInRange(ctx context.Context, arg ListSingleEve
 	return items, nil
 }
 
-const updateActiveSingleEvent = `-- name: UpdateActiveSingleEvent :exec
-UPDATE events
-SET title = ?, description = ?, all_day = ?, start_at = ?, end_at = ?, category_id = ?
-WHERE id = ?
-  AND deleted_at IS NULL
-  AND repeat_type = 'none'
+const listActiveExceptionKeysBefore = `-- name: ListActiveExceptionKeysBefore :many
+SELECT x.event_id, x.original_start_at
+FROM event_exceptions x
+JOIN events e ON e.id = x.event_id
+WHERE e.deleted_at IS NULL
+  AND e.repeat_type <> 'none'
+  AND e.start_at < ?
 `
 
-type UpdateActiveSingleEventParams struct {
-	Title       string
+type ListActiveExceptionKeysBeforeRow struct {
+	EventID         uint64
+	OriginalStartAt time.Time
+}
+
+// 上の繰り返し予定が持つ例外の回（第4.2節 手順3）。規則から求めた回をこの組で除く。
+func (q *Queries) ListActiveExceptionKeysBefore(ctx context.Context, rangeEnd time.Time) ([]ListActiveExceptionKeysBeforeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveExceptionKeysBefore, rangeEnd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveExceptionKeysBeforeRow
+	for rows.Next() {
+		var i ListActiveExceptionKeysBeforeRow
+		if err := rows.Scan(&i.EventID, &i.OriginalStartAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveRepeatingEventsBefore = `-- name: ListActiveRepeatingEventsBefore :many
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE deleted_at IS NULL
+  AND repeat_type <> 'none'
+  AND start_at < ?
+ORDER BY id
+`
+
+// 期間の終わりより前に始まる繰り返し予定（第4.2節 手順2）。終了日では除外しない。
+func (q *Queries) ListActiveRepeatingEventsBefore(ctx context.Context, rangeEnd time.Time) ([]Event, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveRepeatingEventsBefore, rangeEnd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Description,
+			&i.AllDay,
+			&i.StartAt,
+			&i.EndAt,
+			&i.CategoryID,
+			&i.RepeatType,
+			&i.RepeatWeekdays,
+			&i.RepeatEndType,
+			&i.RepeatUntil,
+			&i.RepeatCount,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveSingleEventsInRange = `-- name: ListActiveSingleEventsInRange :many
+
+
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE deleted_at IS NULL
+  AND repeat_type = 'none'
+  AND start_at < ?
+  AND end_at > ?
+ORDER BY start_at, id
+`
+
+type ListActiveSingleEventsInRangeParams struct {
+	RangeEnd   time.Time
+	RangeStart time.Time
+}
+
+// 予定のSQL。deleted_at の条件の付け忘れを防ぐため、有効な予定用（Active）とゴミ箱用（Trash）に分ける（データベース設計書 第4.5節）。
+// NOW() は接続のタイムゾーン（日本時間、internal/dbconn）で求まり、保存している日時と同じ基準になる。
+// ===== 有効な予定（deleted_at IS NULL） =====
+// 期間に重なる単発の予定（データベース設計書 第4.1節・第4.2節 手順1）。range_end はその時刻を含まない。
+func (q *Queries) ListActiveSingleEventsInRange(ctx context.Context, arg ListActiveSingleEventsInRangeParams) ([]Event, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveSingleEventsInRange, arg.RangeEnd, arg.RangeStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Description,
+			&i.AllDay,
+			&i.StartAt,
+			&i.EndAt,
+			&i.CategoryID,
+			&i.RepeatType,
+			&i.RepeatWeekdays,
+			&i.RepeatEndType,
+			&i.RepeatUntil,
+			&i.RepeatCount,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTrashEvents = `-- name: ListTrashEvents :many
+
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE deleted_at >= NOW() - INTERVAL 30 DAY
+`
+
+// ===== ゴミ箱（削除から30日以内） =====
+func (q *Queries) ListTrashEvents(ctx context.Context) ([]Event, error) {
+	rows, err := q.db.QueryContext(ctx, listTrashEvents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Description,
+			&i.AllDay,
+			&i.StartAt,
+			&i.EndAt,
+			&i.CategoryID,
+			&i.RepeatType,
+			&i.RepeatWeekdays,
+			&i.RepeatEndType,
+			&i.RepeatUntil,
+			&i.RepeatCount,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTrashExceptions = `-- name: ListTrashExceptions :many
+SELECT x.id, x.event_id, x.original_start_at, x.deleted_at, x.title, x.description, x.all_day, x.start_at, x.end_at, x.category_id, x.created_at, x.updated_at, e.id, e.title, e.description, e.all_day, e.start_at, e.end_at, e.category_id, e.repeat_type, e.repeat_weekdays, e.repeat_end_type, e.repeat_until, e.repeat_count, e.deleted_at, e.created_at, e.updated_at
+FROM event_exceptions x
+JOIN events e ON e.id = x.event_id
+WHERE x.deleted_at >= NOW() - INTERVAL 30 DAY
+  AND e.deleted_at IS NULL
+`
+
+type ListTrashExceptionsRow struct {
+	EventException EventException
+	Event          Event
+}
+
+// 「この予定のみ」で削除した回。繰り返し全体が削除されていないものに限る（第4.5節）。
+func (q *Queries) ListTrashExceptions(ctx context.Context) ([]ListTrashExceptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTrashExceptions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTrashExceptionsRow
+	for rows.Next() {
+		var i ListTrashExceptionsRow
+		if err := rows.Scan(
+			&i.EventException.ID,
+			&i.EventException.EventID,
+			&i.EventException.OriginalStartAt,
+			&i.EventException.DeletedAt,
+			&i.EventException.Title,
+			&i.EventException.Description,
+			&i.EventException.AllDay,
+			&i.EventException.StartAt,
+			&i.EventException.EndAt,
+			&i.EventException.CategoryID,
+			&i.EventException.CreatedAt,
+			&i.EventException.UpdatedAt,
+			&i.Event.ID,
+			&i.Event.Title,
+			&i.Event.Description,
+			&i.Event.AllDay,
+			&i.Event.StartAt,
+			&i.Event.EndAt,
+			&i.Event.CategoryID,
+			&i.Event.RepeatType,
+			&i.Event.RepeatWeekdays,
+			&i.Event.RepeatEndType,
+			&i.Event.RepeatUntil,
+			&i.Event.RepeatCount,
+			&i.Event.DeletedAt,
+			&i.Event.CreatedAt,
+			&i.Event.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markExceptionDeleted = `-- name: MarkExceptionDeleted :exec
+UPDATE event_exceptions SET deleted_at = NOW() WHERE id = ?
+`
+
+// 変更内容があれば残す（第4.3節）。
+func (q *Queries) MarkExceptionDeleted(ctx context.Context, id uint64) error {
+	_, err := q.db.ExecContext(ctx, markExceptionDeleted, id)
+	return err
+}
+
+const purgeExpiredEvents = `-- name: PurgeExpiredEvents :execrows
+DELETE FROM events
+WHERE deleted_at < NOW() - INTERVAL 30 DAY
+`
+
+// 削除から30日を過ぎた予定を完全に削除する。例外の行は外部キーで一緒に消える。
+// 「この予定のみ」の削除の行は、消すとその回が再び表示されるため残す（第4.5節）。
+func (q *Queries) PurgeExpiredEvents(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, purgeExpiredEvents)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const restoreTrashEvent = `-- name: RestoreTrashEvent :exec
+UPDATE events SET deleted_at = NULL WHERE id = ?
+`
+
+func (q *Queries) RestoreTrashEvent(ctx context.Context, id uint64) error {
+	_, err := q.db.ExecContext(ctx, restoreTrashEvent, id)
+	return err
+}
+
+const restoreTrashException = `-- name: RestoreTrashException :exec
+UPDATE event_exceptions SET deleted_at = NULL WHERE id = ?
+`
+
+func (q *Queries) RestoreTrashException(ctx context.Context, id uint64) error {
+	_, err := q.db.ExecContext(ctx, restoreTrashException, id)
+	return err
+}
+
+const softDeleteActiveEvent = `-- name: SoftDeleteActiveEvent :execrows
+UPDATE events SET deleted_at = NOW()
+WHERE id = ? AND deleted_at IS NULL
+`
+
+// 単発の予定の削除・すべての予定の削除。例外の行はそのまま残す（第4.3節）。
+func (q *Queries) SoftDeleteActiveEvent(ctx context.Context, id uint64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, softDeleteActiveEvent, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateActiveEvent = `-- name: UpdateActiveEvent :exec
+UPDATE events
+SET title = ?, description = ?, all_day = ?, start_at = ?, end_at = ?, category_id = ?,
+    repeat_type = ?, repeat_weekdays = ?, repeat_end_type = ?, repeat_until = ?, repeat_count = ?
+WHERE id = ? AND deleted_at IS NULL
+`
+
+type UpdateActiveEventParams struct {
+	Title          string
+	Description    sql.NullString
+	AllDay         bool
+	StartAt        time.Time
+	EndAt          time.Time
+	CategoryID     sql.NullInt64
+	RepeatType     EventsRepeatType
+	RepeatWeekdays NullEventsRepeatWeekdays
+	RepeatEndType  NullEventsRepeatEndType
+	RepeatUntil    sql.NullTime
+	RepeatCount    sql.NullInt16
+	ID             uint64
+}
+
+func (q *Queries) UpdateActiveEvent(ctx context.Context, arg UpdateActiveEventParams) error {
+	_, err := q.db.ExecContext(ctx, updateActiveEvent,
+		arg.Title,
+		arg.Description,
+		arg.AllDay,
+		arg.StartAt,
+		arg.EndAt,
+		arg.CategoryID,
+		arg.RepeatType,
+		arg.RepeatWeekdays,
+		arg.RepeatEndType,
+		arg.RepeatUntil,
+		arg.RepeatCount,
+		arg.ID,
+	)
+	return err
+}
+
+const updateExceptionContent = `-- name: UpdateExceptionContent :exec
+UPDATE event_exceptions
+SET title = ?, description = ?, all_day = ?, start_at = ?, end_at = ?, category_id = ?
+WHERE id = ?
+`
+
+type UpdateExceptionContentParams struct {
+	Title       sql.NullString
 	Description sql.NullString
-	AllDay      bool
-	StartAt     time.Time
-	EndAt       time.Time
+	AllDay      sql.NullBool
+	StartAt     sql.NullTime
+	EndAt       sql.NullTime
 	CategoryID  sql.NullInt64
 	ID          uint64
 }
 
-func (q *Queries) UpdateActiveSingleEvent(ctx context.Context, arg UpdateActiveSingleEventParams) error {
-	_, err := q.db.ExecContext(ctx, updateActiveSingleEvent,
+func (q *Queries) UpdateExceptionContent(ctx context.Context, arg UpdateExceptionContentParams) error {
+	_, err := q.db.ExecContext(ctx, updateExceptionContent,
 		arg.Title,
 		arg.Description,
 		arg.AllDay,

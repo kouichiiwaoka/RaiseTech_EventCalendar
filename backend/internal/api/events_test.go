@@ -96,7 +96,7 @@ func TestEventCRUD(t *testing.T) {
 
 func ptrStr(s string) *string { return &s }
 
-// TestListEvents は期間の重なり（データベース設計書 第4.1節）と、ゴミ箱・繰り返しの予定を除くことを確かめる。
+// TestListEvents は期間の重なり（データベース設計書 第4.1節）と、ゴミ箱の予定を除き繰り返しの回を含めることを確かめる。
 func TestListEvents(t *testing.T) {
 	tx := testTx(t)
 	c := newClient(t, tx)
@@ -136,15 +136,15 @@ func TestListEvents(t *testing.T) {
 		ids = append(ids, e.ID)
 	}
 	// 開始日時の順（同じならID順）
-	if want := []uint64{multi, allDay, timed}; !reflect.DeepEqual(ids, want) {
+	if want := []uint64{multi, allDay, uint64(repeatID), timed}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("一覧のID = %v, want %v（%+v）", ids, want, list)
 	}
-	if list[0].Start != "9000-01-01" || list[2].Start != "9000-01-02T09:00:00+09:00" {
+	if list[0].Start != "9000-01-01" || list[3].Start != "9000-01-02T09:00:00+09:00" || list[2].Start != "9000-01-02T08:00:00+09:00" || str(list[2].OriginalStart) != "9000-01-02T08:00:00+09:00" {
 		t.Fatalf("一覧の日時の形式 = %+v", list)
 	}
 
-	// ゴミ箱・繰り返しの予定は1件の取得・編集でも404
-	for _, id := range []uint64{deleted, uint64(repeatID)} {
+	// ゴミ箱の予定は1件の取得・編集でも404
+	for _, id := range []uint64{deleted} {
 		p := "/api/events/" + strconv.FormatUint(id, 10)
 		if code := c.do("GET", p, "", nil); code != 404 {
 			t.Errorf("%s の取得 = %d", p, code)
