@@ -131,3 +131,30 @@ DELETE FROM event_exceptions WHERE id = ?;
 -- 「この予定のみ」の削除の行は、消すとその回が再び表示されるため残す（第4.5節）。
 DELETE FROM events
 WHERE deleted_at < NOW() - INTERVAL 30 DAY;
+
+-- ===== キーワード検索（データベース設計書 第4.4節） =====
+-- pattern・desc_pattern には同じ値（LikePattern、internal/event）を渡す。説明は NULL を取りうるため別の引数にしている。エスケープ文字は '!'。照合順序は列の utf8mb4_0900_ai_ci のまま。
+
+-- name: SearchActiveEventIDs :many
+-- タイトル・説明が一致する有効な予定のID。
+SELECT id FROM events
+WHERE deleted_at IS NULL
+  AND (title LIKE sqlc.arg(pattern) ESCAPE '!' OR description LIKE sqlc.arg(desc_pattern) ESCAPE '!');
+
+-- name: SearchActiveEvents :many
+-- タイトル・説明が一致する有効な予定（期間なしの検索）。
+SELECT * FROM events
+WHERE deleted_at IS NULL
+  AND (title LIKE sqlc.arg(pattern) ESCAPE '!' OR description LIKE sqlc.arg(desc_pattern) ESCAPE '!')
+ORDER BY start_at, id;
+
+-- name: SearchActiveChangedExceptions :many
+-- 変更した回のうち、変更後のタイトル・説明が一致するもの。親もその回も削除されていないものに限る。
+-- 変更した回の説明がNULLなら説明なしとして扱い、親の説明では照合しない。
+SELECT sqlc.embed(x), sqlc.embed(e)
+FROM event_exceptions x
+JOIN events e ON e.id = x.event_id
+WHERE e.deleted_at IS NULL
+  AND x.deleted_at IS NULL
+  AND x.title IS NOT NULL
+  AND (x.title LIKE sqlc.arg(pattern) ESCAPE '!' OR x.description LIKE sqlc.arg(desc_pattern) ESCAPE '!');

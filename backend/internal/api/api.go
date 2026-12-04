@@ -55,6 +55,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/categories/{id}/usage", s.categoryUsage)
 	mux.HandleFunc("GET /api/events", s.listEvents)
 	mux.HandleFunc("POST /api/events", s.createEvent)
+	mux.HandleFunc("GET /api/events/search", s.searchEvents)
 	mux.HandleFunc("GET /api/events/{id}", s.getEvent)
 	mux.HandleFunc("PUT /api/events/{id}", s.updateEvent)
 	mux.HandleFunc("DELETE /api/events/{id}", s.deleteEvent)
