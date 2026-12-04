@@ -2,6 +2,8 @@
 package api
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,13 +18,32 @@ const maxBodyBytes = 1 << 20 // 1MB
 
 // Server はAPIのハンドラーを持つ。
 type Server struct {
-	q *db.Queries
+	conn db.DBTX
+	q    *db.Queries
 }
 
 // New は db（*sql.DB または *sql.Tx）を使うサーバーを作る。
-// 書き込みは各処理で1文だけのため、トランザクションの開始はハンドラーで行わない。
 func New(conn db.DBTX) *Server {
-	return &Server{q: db.New(conn)}
+	return &Server{conn: conn, q: db.New(conn)}
+}
+
+// inTx は fn を1つのトランザクションで実行する。*sql.DB のときだけ開始し、
+// テストで *sql.Tx を渡した場合はその中で実行する（外側のトランザクションがまとめて取り消す）。
+func (s *Server) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	d, ok := s.conn.(*sql.DB)
+	if !ok {
+		return fn(s.q)
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	// 失敗・panic のどちらでも取り消す（コミット後の Rollback は何もしない）
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(db.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Register はルーティングを登録する。
@@ -36,6 +57,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/events", s.createEvent)
 	mux.HandleFunc("GET /api/events/{id}", s.getEvent)
 	mux.HandleFunc("PUT /api/events/{id}", s.updateEvent)
+	mux.HandleFunc("DELETE /api/events/{id}", s.deleteEvent)
+	mux.HandleFunc("POST /api/events/{id}/restore", s.restoreEvent)
+	mux.HandleFunc("GET /api/trash", s.listTrash)
 }
 
 type errorBody struct {
