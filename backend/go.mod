@@ -7,6 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/pressly/goose/v3 v3.30.2
+	golang.org/x/text v0.44.0
 )
 
 require (

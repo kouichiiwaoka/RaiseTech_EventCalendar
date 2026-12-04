@@ -13,11 +13,12 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-	_ "time/tzdata" // 日本時間のデータを実行ファイルに埋め込み、OSの設定に依存しない
 
-	"github.com/go-sql-driver/mysql"
+	_ "github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
 
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/api"
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/dbconn"
 	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/migrations"
 )
 
@@ -59,6 +60,7 @@ func run() error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", healthHandler(db))
+	api.New(db).Register(mux)
 
 	srv := &http.Server{
 		Addr:              cfg.addr,
@@ -95,11 +97,6 @@ type config struct {
 }
 
 func loadConfig() (config, error) {
-	loc, err := time.LoadLocation("Asia/Tokyo")
-	if err != nil {
-		return config{}, err
-	}
-
 	var missing []string
 	get := func(key, def string) string {
 		if v := os.Getenv(key); v != "" {
@@ -121,18 +118,11 @@ func loadConfig() (config, error) {
 		return config{}, fmt.Errorf("環境変数が設定されていません: %v", missing)
 	}
 
-	mc := mysql.NewConfig()
-	mc.Net = "tcp"
-	mc.Addr = host + ":" + port
-	mc.DBName = name
-	mc.User = user
-	mc.Passwd = pass
-	mc.ParseTime = true
-	mc.Loc = loc
-	// セッションのタイムゾーンを日本時間にする（FormatDSN が値をエスケープする）
-	mc.Params = map[string]string{"time_zone": "'+09:00'"}
-
-	return config{dsn: mc.FormatDSN(), addr: addr}, nil
+	dsn, err := dbconn.DSN(host, port, name, user, pass)
+	if err != nil {
+		return config{}, err
+	}
+	return config{dsn: dsn, addr: addr}, nil
 }
 
 // waitForDB はDBの起動を一定時間待つ。時間内に接続できなければエラーを返す。
