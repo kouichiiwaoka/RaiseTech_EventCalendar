@@ -1,13 +1,38 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import CalendarHeader from '@/components/CalendarHeader.vue'
 import MonthGrid from '@/components/MonthGrid.vue'
+import TimeGrid from '@/components/TimeGrid.vue'
 import { useCalendarView } from '@/composables/useCalendarView'
+import { useEvents } from '@/composables/useEvents'
+import type { CalendarEvent } from '@/lib/api'
+import { displayColor } from '@/lib/categoryColor'
+import { addDays, diffDays, toIsoDate, visibleRange } from '@/lib/date'
+import { eventSpan } from '@/lib/eventLayout'
 
 const props = defineProps<{ now?: () => Date }>()
+const now = props.now ?? (() => new Date())
 
-const { view, baseDate, today, periodLabel, goToday, goPrev, goNext, setView } = useCalendarView(
-  props.now,
-)
+const { view, baseDate, today, periodLabel, goToday, goPrev, goNext, setView, goToDay } =
+  useCalendarView(now)
+
+const range = computed(() => visibleRange(baseDate.value, view.value))
+const query = computed(() => ({
+  from: toIsoDate(range.value.start),
+  to: toIsoDate(range.value.end),
+}))
+const { events, categories, status, reload } = useEvents(query)
+
+const spans = computed(() => events.value.map(eventSpan))
+const days = computed(() => {
+  const { start, end } = range.value
+  return Array.from({ length: diffDays(start, end) + 1 }, (_, i) => addDays(start, i))
+})
+
+const colorByCategory = computed(() => new Map(categories.value.map((c) => [c.id, c.color])))
+function colorOf(ev: CalendarEvent) {
+  return displayColor(ev.categoryId == null ? null : colorByCategory.value.get(ev.categoryId))
+}
 </script>
 
 <template>
@@ -21,13 +46,30 @@ const { view, baseDate, today, periodLabel, goToday, goPrev, goNext, setView } =
       @change-view="setView"
     />
     <main class="body">
+      <p v-if="status === 'loading'" class="message" role="status">読み込み中</p>
+      <div v-else-if="status === 'error'" class="message" role="alert">
+        <p>予定を読み込めませんでした</p>
+        <button type="button" @click="reload">再読み込み</button>
+      </div>
       <MonthGrid
-        v-if="view === 'month'"
+        v-else-if="view === 'month'"
         :year="baseDate.year"
         :month="baseDate.month"
         :today="today"
+        :spans="spans"
+        :color-of="colorOf"
+        @open-day="goToDay"
       />
-      <p v-else class="placeholder">準備中</p>
+      <TimeGrid
+        v-else
+        :key="view"
+        :days="days"
+        :spans="spans"
+        :color-of="colorOf"
+        :now="now"
+        :day-links="view === 'week'"
+        @open-day="goToDay"
+      />
     </main>
   </div>
 </template>
@@ -42,10 +84,21 @@ const { view, baseDate, today, periodLabel, goToday, goPrev, goNext, setView } =
 }
 .body {
   flex: 1;
+  min-height: 0;
   overflow: auto;
 }
-.placeholder {
+.message {
   padding: 24px;
   color: #616161;
+}
+.message p {
+  margin: 0 0 8px;
+}
+.message button {
+  padding: 4px 12px;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
 }
 </style>

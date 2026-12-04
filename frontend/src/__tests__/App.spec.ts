@@ -1,21 +1,81 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import App from '../App.vue'
-
-afterEach(cleanup)
+import type { CalendarEvent, Category } from '../lib/api'
 
 // 日本時間 2026-12-05（土）10:00
 const now = () => new Date('2026-12-05T01:00:00Z')
+
+const categories: Category[] = [{ id: 1, name: '仕事', color: 'blue' }]
+
+function makeEvent(id: number, title: string, start: string, end: string, categoryId: number | null = null): CalendarEvent {
+  return {
+    id,
+    originalStart: null,
+    title,
+    description: null,
+    allDay: !start.includes('T'),
+    start,
+    end,
+    categoryId,
+  }
+}
+const t = (date: string, time: string) => `${date}T${time}:00+09:00`
+
+const sampleEvents: CalendarEvent[] = [
+  makeEvent(1, '出張', '2026-12-01', '2026-12-02', 1),
+  makeEvent(2, '会議', t('2026-12-03', '10:00'), t('2026-12-03', '11:00'), 1),
+  makeEvent(3, '夜勤', t('2026-12-04', '22:00'), t('2026-12-05', '02:00')),
+  makeEvent(4, '朝会', t('2026-12-05', '09:00'), t('2026-12-05', '09:30')),
+  makeEvent(5, '昼食', t('2026-12-05', '12:00'), t('2026-12-05', '13:00')),
+  makeEvent(6, '買い物', t('2026-12-05', '15:00'), t('2026-12-05', '16:00')),
+]
+
+type Handler = (url: URL) => Promise<Response> | Response
+let handler: Handler
+const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>((input) =>
+  Promise.resolve(handler(new URL(String(input), 'http://localhost'))),
+)
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+/** 期間に重なる予定を返す、正常なAPI */
+function okApi(events: CalendarEvent[] = sampleEvents): Handler {
+  return (url) => {
+    if (url.pathname === '/api/categories') return json(categories)
+    const from = url.searchParams.get('from')!
+    const to = url.searchParams.get('to')!
+    return json(events.filter((e) => e.start.slice(0, 10) <= to && e.end.slice(0, 10) >= from))
+  }
+}
+
+beforeEach(() => {
+  handler = okApi()
+  fetchMock.mockClear()
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 function renderApp() {
   return render(App, { props: { now } })
 }
 
 const heading = () => screen.getByRole('heading', { level: 1 }).textContent
+const eventUrls = () =>
+  fetchMock.mock.calls
+    .map(([input]) => new URL(String(input), 'http://localhost'))
+    .filter((u) => u.pathname === '/api/events')
+    .map((u) => `${u.searchParams.get('from')}~${u.searchParams.get('to')}`)
 
 describe('カレンダー画面の土台', () => {
-  it('起動時は今日を含む月の月表示で、今日を強調する', () => {
+  it('起動時は今日を含む月の月表示で、今日を強調する', async () => {
     const { container } = renderApp()
+    await screen.findByRole('table')
     expect(heading()).toBe('2026年12月')
     expect(screen.getByRole('button', { name: '月' }).getAttribute('aria-pressed')).toBe('true')
     const today = container.querySelector('[aria-current="date"]')
@@ -23,8 +83,9 @@ describe('カレンダー画面の土台', () => {
     expect(container.querySelectorAll('[aria-current="date"]')).toHaveLength(1)
   })
 
-  it('月表示の格子は日曜始まりで、前後の月の日付を薄く表示する', () => {
+  it('月表示の格子は日曜始まりで、前後の月の日付を薄く表示する', async () => {
     const { container } = renderApp()
+    await screen.findByRole('table')
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent)
     expect(headers).toEqual(['日', '月', '火', '水', '木', '金', '土'])
     expect(container.querySelectorAll('tbody tr')).toHaveLength(5)
@@ -42,12 +103,12 @@ describe('カレンダー画面の土台', () => {
     expect(heading()).toBe('2026年11月')
   })
 
-  it('週・日に切り替えると期間の表示が変わり、表示領域は準備中になる', async () => {
+  it('週・日に切り替えると期間の表示が変わり、時間軸を表示する', async () => {
     renderApp()
     await fireEvent.click(screen.getByRole('button', { name: '週' }))
     expect(heading()).toBe('2026年11月29日〜12月5日')
     expect(screen.getByRole('button', { name: '週' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('準備中')).toBeTruthy()
+    await screen.findByTestId('time-scroller')
     expect(screen.queryByRole('table')).toBeNull()
 
     await fireEvent.click(screen.getByRole('button', { name: '日' }))
@@ -77,5 +138,284 @@ describe('カレンダー画面の土台', () => {
     await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
     await fireEvent.click(screen.getByRole('button', { name: '今日' }))
     expect(heading()).toBe('2026年12月')
+  })
+})
+
+describe('予定の取得', () => {
+  it('表示中の期間（格子・週・日の初日〜最終日）を指定して取得する', async () => {
+    renderApp()
+    await screen.findByRole('table')
+    await fireEvent.click(screen.getByRole('button', { name: '週' }))
+    await fireEvent.click(screen.getByRole('button', { name: '日' }))
+    await screen.findByTestId('time-scroller')
+    expect(eventUrls()).toEqual([
+      '2026-11-29~2027-01-02',
+      '2026-11-29~2026-12-05',
+      '2026-12-05~2026-12-05',
+    ])
+  })
+
+  it('取得中は「読み込み中」と表示し、届いたら予定を描く', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const ok = okApi()
+    handler = async (url) => {
+      await gate
+      return ok(url)
+    }
+    renderApp()
+    expect(screen.getByRole('status').textContent).toBe('読み込み中')
+    release()
+    await screen.findByRole('table')
+    expect(screen.queryByText('読み込み中')).toBeNull()
+  })
+
+  it('取得に失敗したら「予定を読み込めませんでした」と「再読み込み」を出し、再読み込みで表示する', async () => {
+    handler = () => json({ error: { code: 'internal' } }, 500)
+    renderApp()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('予定を読み込めませんでした')
+    handler = okApi()
+    await fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
+    await screen.findByRole('table')
+    expect(screen.getByText('会議')).toBeTruthy()
+  })
+
+  it('通信できない場合も失敗として表示する', async () => {
+    handler = () => Promise.reject(new TypeError('Failed to fetch'))
+    renderApp()
+    expect((await screen.findByRole('alert')).textContent).toContain('予定を読み込めませんでした')
+  })
+
+  it('200でも本文がJSONとして壊れていれば失敗として表示する', async () => {
+    handler = () => new Response('{broken', { status: 200 })
+    renderApp()
+    expect((await screen.findByRole('alert')).textContent).toContain('予定を読み込めませんでした')
+  })
+
+  it('期間が変わらない操作（表示中の月の中で「今日」）では取り直さない', async () => {
+    renderApp()
+    await screen.findByRole('table')
+    const before = fetchMock.mock.calls.length
+    await fireEvent.click(screen.getByRole('button', { name: '今日' }))
+    expect(fetchMock.mock.calls.length).toBe(before)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('移動で古い要求が中断されても、失敗の表示を出さない', async () => {
+    const ok = okApi()
+    handler = (url) => ok(url)
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/categories' || url.searchParams.get('from') !== '2026-11-29') {
+        return Promise.resolve(handler(url))
+      }
+      // 最初の期間の要求は、中断されるまで返さない
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+      )
+    })
+    try {
+      renderApp()
+      await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
+      await screen.findByRole('table')
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      fetchMock.mockImplementation((input: RequestInfo | URL) =>
+        Promise.resolve(handler(new URL(String(input), 'http://localhost'))),
+      )
+    }
+  })
+
+  it('カテゴリの取得だけ失敗しても失敗として表示する', async () => {
+    const ok = okApi()
+    handler = (url) => (url.pathname === '/api/categories' ? json({}, 500) : ok(url))
+    renderApp()
+    expect((await screen.findByRole('alert')).textContent).toContain('予定を読み込めませんでした')
+  })
+
+  it('期間を続けて移動したとき、古い期間の応答が後から届いても最新の期間の予定を表示する', async () => {
+    const pending: { from: string; resolve: () => void }[] = []
+    const janEvent = makeEvent(10, '新年会', t('2027-01-08', '19:00'), t('2027-01-08', '21:00'))
+    const febEvent = makeEvent(11, '節分', t('2027-02-03', '19:00'), t('2027-02-03', '20:00'))
+    const ok = okApi([janEvent, febEvent])
+    handler = (url) =>
+      url.pathname === '/api/categories'
+        ? ok(url)
+        : new Promise<Response>((resolve) =>
+            pending.push({ from: url.searchParams.get('from')!, resolve: () => resolve(ok(url)) }),
+          )
+    renderApp()
+    await fireEvent.click(screen.getByRole('button', { name: '次の期間' })) // 2027年1月
+    await fireEvent.click(screen.getByRole('button', { name: '次の期間' })) // 2027年2月
+    expect(pending.map((p) => p.from)).toEqual(['2026-11-29', '2026-12-27', '2027-01-31'])
+    pending[2]!.resolve()
+    await screen.findByText('節分')
+    pending[1]!.resolve()
+    pending[0]!.resolve()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.queryByText('新年会')).toBeNull()
+    expect(screen.getByText('節分')).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('月表示の予定', () => {
+  it('各日に帯・時刻付き予定を描き、カテゴリの色を付ける', async () => {
+    const { container } = renderApp()
+    await screen.findByRole('table')
+    const dec1 = container.querySelector('[data-date="2026-12-1"]') as HTMLElement
+    const dec2 = container.querySelector('[data-date="2026-12-2"]') as HTMLElement
+    expect(within(dec1).getByText('出張').closest('li')?.getAttribute('style')).toContain(
+      'background: rgb(21, 101, 192)',
+    )
+    expect(within(dec2).getByText('（続き）出張')).toBeTruthy()
+    const dec3 = container.querySelector('[data-date="2026-12-3"]') as HTMLElement
+    expect(dec3.querySelector('li')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('10:00 会議')
+  })
+
+  it('カテゴリ未設定と、一覧にないカテゴリの予定は灰色で描く', async () => {
+    handler = okApi([
+      makeEvent(30, '未設定', '2026-12-08', '2026-12-08', null),
+      makeEvent(31, '不明', '2026-12-09', '2026-12-09', 999),
+    ])
+    renderApp()
+    await screen.findByRole('table')
+    for (const title of ['未設定', '不明']) {
+      expect(screen.getByText(title).closest('li')?.getAttribute('style')).toContain(
+        'background: rgb(97, 97, 97)',
+      )
+    }
+  })
+
+  it('4件以上ある日は3件と「他N件」を表示し、「他N件」でその日の日表示へ移る', async () => {
+    const { container } = renderApp()
+    await screen.findByRole('table')
+    const dec5 = container.querySelector('[data-date="2026-12-5"]') as HTMLElement
+    const titles = [...dec5.querySelectorAll('li')].map((li) => li.textContent?.replace(/\s+/g, ' ').trim())
+    expect(titles).toEqual(['（続き）夜勤', '9:00 朝会', '12:00 昼食'])
+    await fireEvent.click(within(dec5).getByRole('button', { name: '他1件' }))
+    expect(heading()).toBe('2026年12月5日（土）')
+    expect(screen.getByRole('button', { name: '日' }).getAttribute('aria-pressed')).toBe('true')
+    await screen.findByText('買い物')
+  })
+
+  it('日付の数字を選ぶとその日の日表示へ移る', async () => {
+    renderApp()
+    await screen.findByRole('table')
+    await fireEvent.click(screen.getByRole('button', { name: '12月3日の日表示' }))
+    expect(heading()).toBe('2026年12月3日（木）')
+  })
+})
+
+describe('週表示・日表示の予定', () => {
+  async function openWeek() {
+    const r = renderApp()
+    await fireEvent.click(screen.getByRole('button', { name: '週' }))
+    await screen.findByTestId('time-scroller')
+    return r
+  }
+
+  it('終日予定は終日欄に、時刻付き予定は時間帯の位置に描く', async () => {
+    const { container } = await openWeek()
+    const bar = screen.getByText('出張')
+    expect(bar.classList).toContain('bar')
+    // 12/1（火）は列番号3（1始まり）から2列
+    expect(bar.getAttribute('style')).toContain('grid-column: 3 / span 2')
+    const meeting = screen.getByText('会議').closest('.block') as HTMLElement
+    expect(meeting.closest('[data-date]')?.getAttribute('data-date')).toBe('2026-12-3')
+    expect(meeting.style.top).toBe('480px') // 10:00 × 48px
+    expect(meeting.style.height).toBe('48px')
+    expect(meeting.textContent).toContain('10:00〜11:00')
+    expect(container.querySelectorAll('.bar')).toHaveLength(1)
+  })
+
+  it('日をまたぐ時刻付き予定は日ごとに分けて描く', async () => {
+    const { container } = await openWeek()
+    const blocks = [...container.querySelectorAll('.block')].filter((b) => b.textContent?.includes('夜勤'))
+    expect(blocks.map((b) => b.closest('[data-date]')?.getAttribute('data-date'))).toEqual([
+      '2026-12-4',
+      '2026-12-5',
+    ])
+    expect((blocks[0] as HTMLElement).style.top).toBe('1056px') // 22:00
+    expect((blocks[1] as HTMLElement).style.top).toBe('0px')
+    expect((blocks[1] as HTMLElement).style.height).toBe('96px') // 0:00〜2:00
+  })
+
+  it('今日の列だけに現在時刻の線を描く', async () => {
+    await openWeek()
+    const lines = screen.getAllByTestId('now-line')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]!.closest('[data-date]')?.getAttribute('data-date')).toBe('2026-12-5')
+    expect(lines[0]!.style.top).toBe('480px') // 10:00
+  })
+
+  it('表示したとき（期間の移動後も）8:00の位置（384px）へスクロールする', async () => {
+    // jsdomはレイアウトを持たないため、代入された値を記録して確かめる
+    const assigned: number[] = []
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get: desc.get,
+      set(v: number) {
+        assigned.push(v)
+      },
+    })
+    try {
+      await openWeek()
+      expect(assigned).toEqual([384])
+      await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
+      await screen.findByText('2026年12月6日〜12月12日')
+      await screen.findByTestId('time-scroller')
+      expect(assigned).toEqual([384, 384])
+    } finally {
+      Object.defineProperty(Element.prototype, 'scrollTop', desc)
+    }
+  })
+
+  it('同じIDの繰り返しの各回が同じ日に並んでも、両方を描く', async () => {
+    const repeat = (start: string, end: string) => ({
+      ...makeEvent(20, '定例', t('2026-12-02', start), t('2026-12-02', end)),
+      originalStart: t('2026-12-02', start),
+    })
+    handler = okApi([repeat('09:00', '10:00'), repeat('15:00', '16:00')])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { container } = await openWeek()
+    const blocks = [...container.querySelectorAll('.block')].map((b) => b.textContent)
+    expect(blocks).toHaveLength(2)
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('Duplicate keys')
+    warn.mockRestore()
+  })
+
+  it('週表示の列の見出しの日付でその日の日表示へ移る', async () => {
+    await openWeek()
+    await fireEvent.click(screen.getByRole('button', { name: '12月1日の日表示' }))
+    expect(heading()).toBe('2026年12月1日（火）')
+    await screen.findByTestId('time-scroller')
+    expect(screen.queryByRole('button', { name: '12月1日の日表示' })).toBeNull()
+  })
+})
+
+describe('現在時刻の線の更新', () => {
+  it('1分ごとに位置を更新し、日付が変われば線を出す列も変わる', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let current = new Date('2026-12-05T14:58:00Z') // 日本時間 23:58
+    const { container } = render(App, { props: { now: () => current } })
+    await fireEvent.click(screen.getByRole('button', { name: '週' }))
+    await waitFor(() => expect(screen.getByTestId('now-line')).toBeTruthy())
+    expect(screen.getByTestId('now-line').style.top).toBe(`${(1438 / 60) * 48}px`)
+
+    current = new Date('2026-12-05T14:59:00Z') // 23:59
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(screen.getByTestId('now-line').style.top).toBe(`${(1439 / 60) * 48}px`)
+
+    current = new Date('2026-12-05T15:00:00Z') // 翌日 0:00（週の外）
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(container.querySelectorAll('[data-testid="now-line"]')).toHaveLength(0)
+
+    // 月表示に戻すと時間軸のタイマーを止める
+    await fireEvent.click(screen.getByRole('button', { name: '月' }))
+    await screen.findByRole('table')
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

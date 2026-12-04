@@ -116,3 +116,47 @@ export function formatPeriod(base: CalendarDate, view: ViewType): string {
       return `${formatFull(base)}（${weekdayLabel(dayOfWeek(base))}）`
   }
 }
+
+/** "YYYY-MM-DD"（APIの日付）を暦日にする */
+export function parseIsoDate(s: string): CalendarDate {
+  return { year: Number(s.slice(0, 4)), month: Number(s.slice(5, 7)), day: Number(s.slice(8, 10)) }
+}
+
+/** 暦日を "YYYY-MM-DD" にする */
+export function toIsoDate(d: CalendarDate): string {
+  const p = (n: number, w = 2) => String(n).padStart(w, '0')
+  return `${p(d.year, 4)}-${p(d.month)}-${p(d.day)}`
+}
+
+/** b - a の日数 */
+export function diffDays(a: CalendarDate, b: CalendarDate): number {
+  return Math.round((toUtc(b).getTime() - toUtc(a).getTime()) / 86_400_000)
+}
+
+/** 表示中の期間の初日と最終日（両端を含む）。月表示は前後の月を含む格子全体 */
+export function visibleRange(base: CalendarDate, view: ViewType): { start: CalendarDate; end: CalendarDate } {
+  switch (view) {
+    case 'month': {
+      const weeks = monthGridDates(base.year, base.month)
+      return { start: weeks[0]![0]!, end: weeks[weeks.length - 1]![6]! }
+    }
+    case 'week': {
+      const start = startOfWeek(base)
+      return { start, end: addDays(start, 6) }
+    }
+    case 'day':
+      return { start: base, end: base }
+  }
+}
+
+/** 指定した時点の、日本時間での0時からの経過分 */
+export function minutesInTokyo(now: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: TIME_ZONE,
+    hour: 'numeric',
+    minute: 'numeric',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+  return get('hour') * 60 + get('minute')
+}
