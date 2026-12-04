@@ -71,6 +71,8 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	go purgeLoop(ctx, db)
+
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("待ち受けを開始します", "addr", cfg.addr)
@@ -157,5 +159,32 @@ func healthHandler(db *sql.DB) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)
+	}
+}
+
+// purgeLoop は削除から30日を過ぎた予定を、起動時とその後1日ごとに完全に削除する（データベース設計書 第4.5節）。
+// 失敗しても次の実行でまとめて削除されるため、ログに出して続ける。
+func purgeLoop(ctx context.Context, db *sql.DB) {
+	purge := func() {
+		n, err := api.PurgeExpired(ctx, db)
+		if errors.Is(err, context.Canceled) {
+			return // 停止による中断。残りは次の起動時に削除する
+		}
+		if err != nil {
+			slog.Error("ゴミ箱の完全削除に失敗しました", "error", err)
+			return
+		}
+		slog.Info("ゴミ箱の完全削除を実行しました", "count", n)
+	}
+	purge()
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			purge()
+		}
 	}
 }
