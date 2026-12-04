@@ -20,7 +20,7 @@ type Server struct {
 }
 
 // New は db（*sql.DB または *sql.Tx）を使うサーバーを作る。
-// カテゴリAPIの各処理は1文で完結するため、トランザクションの開始はハンドラーで行わない。
+// 書き込みは各処理で1文だけのため、トランザクションの開始はハンドラーで行わない。
 func New(conn db.DBTX) *Server {
 	return &Server{q: db.New(conn)}
 }
@@ -32,6 +32,10 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/categories/{id}", s.updateCategory)
 	mux.HandleFunc("DELETE /api/categories/{id}", s.deleteCategory)
 	mux.HandleFunc("GET /api/categories/{id}/usage", s.categoryUsage)
+	mux.HandleFunc("GET /api/events", s.listEvents)
+	mux.HandleFunc("POST /api/events", s.createEvent)
+	mux.HandleFunc("GET /api/events/{id}", s.getEvent)
+	mux.HandleFunc("PUT /api/events/{id}", s.updateEvent)
 }
 
 type errorBody struct {
