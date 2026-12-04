@@ -113,13 +113,14 @@ curl http://127.0.0.1:8081/api/health
 | `go test ./...` | テストを実行する（DBを使うテストは下記の環境変数があるときだけ） |
 | `go tool -modfile=tools.mod sqlc generate` | `internal/db/queries/` のSQLからGoのコードを `internal/db/` に生成する |
 | `go tool -modfile=tools.mod sqlc vet` | sqlcの設定とSQLの確認 |
+| `go tool -modfile=tools.mod sqlc diff` | 生成済みのコードがSQLと一致しているかの確認 |
 
-- DBを使うテスト（`internal/api`）は、`EVENTCAL_TEST_DB_NAME` を指定したときだけ実行します。接続先とユーザーは `EVENTCAL_DB_HOST` などの変数を使います。マイグレーションを適用済みのDBを指定してください（バックエンドを一度起動すれば適用されます）。テストはトランザクションの中で動き、最後にロールバックするため、指定したDBにデータは残りません。
+- DBを使うテスト（`internal/api`）は、`EVENTCAL_TEST_DB_NAME` を指定したときだけ実行し、未指定ならスキップします。接続先とユーザーは `EVENTCAL_DB_HOST` などの変数を使います。マイグレーションを適用済みのDBを指定してください（バックエンドを一度起動すれば適用されます）。テストはトランザクションの中で動き、最後にロールバックするため、指定したDBに行は残りません（AUTO_INCREMENT の値は進みます）。実行の手順は[テスト運用ルール](../運用/テスト運用ルール.md)第6章に従います。
 
   ```sh
   # リポジトリのルートで
   set -a; source .env; set +a
-  EVENTCAL_TEST_DB_NAME="$EVENTCAL_DB_NAME" go -C backend test ./...
+  EVENTCAL_TEST_DB_NAME="$EVENTCAL_DB_NAME" go -C backend test -count=1 -v ./internal/api/
   ```
 
 - sqlcは本体の依存に混ぜないよう、`tools.mod` で版を固定しています。
