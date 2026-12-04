@@ -7,8 +7,97 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"time"
 )
+
+const countCategoryUsage = `-- name: CountCategoryUsage :one
+SELECT COUNT(*)
+FROM events e
+WHERE e.deleted_at IS NULL
+  AND (
+    e.category_id = ?
+    OR EXISTS (
+      SELECT 1
+      FROM event_exceptions x
+      WHERE x.event_id = e.id
+        AND x.deleted_at IS NULL
+        AND x.category_id = ?
+    )
+  )
+`
+
+type CountCategoryUsageParams struct {
+	CategoryID sql.NullInt64
+}
+
+// カテゴリ削除で影響する予定の件数（データベース設計書 第4.3節）。
+// ゴミ箱の予定は除く。本体または有効な例外がこのカテゴリの予定を、予定IDの重複なしで数える。
+func (q *Queries) CountCategoryUsage(ctx context.Context, arg CountCategoryUsageParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCategoryUsage, arg.CategoryID, arg.CategoryID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createCategory = `-- name: CreateCategory :execlastid
+INSERT INTO categories (name, name_key, color)
+VALUES (?, ?, ?)
+`
+
+type CreateCategoryParams struct {
+	Name    string
+	NameKey string
+	Color   string
+}
+
+func (q *Queries) CreateCategory(ctx context.Context, arg CreateCategoryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createCategory, arg.Name, arg.NameKey, arg.Color)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+const deleteCategory = `-- name: DeleteCategory :execrows
+DELETE FROM categories
+WHERE id = ?
+`
+
+func (q *Queries) DeleteCategory(ctx context.Context, id uint64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteCategory, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getCategory = `-- name: GetCategory :one
+SELECT id, name, color, created_at, updated_at
+FROM categories
+WHERE id = ?
+`
+
+type GetCategoryRow struct {
+	ID        uint64
+	Name      string
+	Color     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (q *Queries) GetCategory(ctx context.Context, id uint64) (GetCategoryRow, error) {
+	row := q.db.QueryRowContext(ctx, getCategory, id)
+	var i GetCategoryRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Color,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
 
 const listCategories = `-- name: ListCategories :many
 SELECT id, name, color, created_at, updated_at
@@ -51,4 +140,27 @@ func (q *Queries) ListCategories(ctx context.Context) ([]ListCategoriesRow, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateCategory = `-- name: UpdateCategory :exec
+UPDATE categories
+SET name = ?, name_key = ?, color = ?
+WHERE id = ?
+`
+
+type UpdateCategoryParams struct {
+	Name    string
+	NameKey string
+	Color   string
+	ID      uint64
+}
+
+func (q *Queries) UpdateCategory(ctx context.Context, arg UpdateCategoryParams) error {
+	_, err := q.db.ExecContext(ctx, updateCategory,
+		arg.Name,
+		arg.NameKey,
+		arg.Color,
+		arg.ID,
+	)
+	return err
 }

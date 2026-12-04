@@ -6,8 +6,9 @@
 
 - 起動時に、未適用のマイグレーション（`migrations/`）をMySQLへ適用します。テーブル3つと初期カテゴリ3件が作られます。
 - `GET /api/health` で、APIとDBの接続状態を返します。
+- カテゴリの一覧・追加・編集・削除と、削除で影響する予定の件数を返します。
 
-予定・カテゴリ・ゴミ箱のAPI、30日後の完全削除、MCPサーバーは未実装です。
+予定・ゴミ箱のAPI、30日後の完全削除、MCPサーバーは未実装です。
 
 ## 必要なもの
 
@@ -68,6 +69,39 @@ curl http://127.0.0.1:8081/api/health
 
 接続できない原因の詳細は応答に含めず、バックエンドのログにだけ出します。
 
+## カテゴリのAPI
+
+入力のルールは[機能仕様書](../機能仕様書.md)第2.4節、件数の数え方は[データベース設計書](../データベース設計書.md)第4.3節に従います。JSONの項目名はcamelCaseです。
+
+| メソッドとパス | 本文 | 成功時の応答 |
+|---|---|---|
+| `GET /api/categories` | なし | 200。作成順の配列 `[{"id":1,"name":"仕事","color":"blue"}, ...]` |
+| `POST /api/categories` | `{"name":"趣味","color":"teal"}` | 201。追加したカテゴリ `{"id":4,"name":"趣味","color":"teal"}` |
+| `PUT /api/categories/{id}` | `{"name":"趣味","color":"pink"}`（名前と色の両方を送る） | 200。変更後のカテゴリ |
+| `DELETE /api/categories/{id}` | なし | 204。予定はカテゴリ未設定になる |
+| `GET /api/categories/{id}/usage` | なし | 200。`{"eventCount":2}`（削除で影響する予定の件数。ゴミ箱の予定を除く） |
+
+- 名前は前後の空白（全角を含む）を除いて保存します。
+- 色は `red` `orange` `green` `teal` `blue` `indigo` `purple` `pink` のいずれかです。
+- 1件だけを取得するAPI（`GET /api/categories/{id}`）は、画面で使わないため作りません。
+
+### エラーの応答
+
+```json
+{"error":{"code":"validation_error","message":"入力内容を確認してください。","fields":{"name":"カテゴリ名を入力してください。"}}}
+```
+
+| 状態 | ステータス | `code` | `fields` の文言 |
+|---|---|---|---|
+| 名前が空欄・空白のみ、または項目が無い・null | 400 | `validation_error` | `name`：カテゴリ名を入力してください。 |
+| 名前が31文字以上 | 400 | `validation_error` | `name`：カテゴリ名は30文字以内で入力してください。 |
+| 正規化すると保存できる長さ（120文字）を超える名前（「ﷺ」など、1文字が多くの文字に展開される場合） | 400 | `validation_error` | `name`：カテゴリ名を短くしてください。 |
+| 色が候補にない、または項目が無い・null | 400 | `validation_error` | `color`：色は候補から選んでください。 |
+| 同じ名前（大文字・小文字、全角・半角だけの違いを含む）がある | 409 | `duplicate_name` | `name`：同じ名前のカテゴリがあります。 |
+| JSONの形式の誤り、項目の型の誤り（`"name":1` など）、未知の項目、1MB超 | 400 | `invalid_request` | なし |
+| IDのカテゴリが無い、IDが正の整数でない | 404 | `not_found` | なし |
+| その他の失敗 | 500 | `internal_error` | なし（詳細はログにだけ出す） |
+
 ## 開発で使うコマンド
 
 `backend/` で実行します。
@@ -76,8 +110,17 @@ curl http://127.0.0.1:8081/api/health
 |---|---|
 | `go build -o bin/api ./cmd/api` | 実行ファイルを作る（`bin/` はコミットしない） |
 | `go vet ./...` / `gofmt -l .` | 静的解析・書式の確認 |
+| `go test ./...` | テストを実行する（DBを使うテストは下記の環境変数があるときだけ） |
 | `go tool -modfile=tools.mod sqlc generate` | `internal/db/queries/` のSQLからGoのコードを `internal/db/` に生成する |
 | `go tool -modfile=tools.mod sqlc vet` | sqlcの設定とSQLの確認 |
+
+- DBを使うテスト（`internal/api`）は、`EVENTCAL_TEST_DB_NAME` を指定したときだけ実行します。接続先とユーザーは `EVENTCAL_DB_HOST` などの変数を使います。マイグレーションを適用済みのDBを指定してください（バックエンドを一度起動すれば適用されます）。テストはトランザクションの中で動き、最後にロールバックするため、指定したDBにデータは残りません。
+
+  ```sh
+  # リポジトリのルートで
+  set -a; source .env; set +a
+  EVENTCAL_TEST_DB_NAME="$EVENTCAL_DB_NAME" go -C backend test ./...
+  ```
 
 - sqlcは本体の依存に混ぜないよう、`tools.mod` で版を固定しています。
 - sqlcはMySQLの `ENUM` 列を専用の型に、`SET` 列を文字列に、`BOOLEAN` 列を `bool` に変換します。
@@ -86,7 +129,10 @@ curl http://127.0.0.1:8081/api/health
 
 ```text
 backend/
-├── cmd/api/           APIサーバーの入口（起動・マイグレーション適用・ルーティング）
+├── cmd/api/           APIサーバーの入口（起動・マイグレーション適用）
+├── internal/api/      HTTPのハンドラーとエラー応答
+├── internal/category/ カテゴリ名の正規化と入力検証
+├── internal/dbconn/   MySQLの接続文字列の組み立て
 ├── internal/db/       sqlcの生成コード
 │   └── queries/       sqlcに渡すSQL
 ├── migrations/        gooseのSQLファイル（実行ファイルに埋め込む）
