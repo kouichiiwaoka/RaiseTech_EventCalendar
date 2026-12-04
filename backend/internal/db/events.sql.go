@@ -637,6 +637,169 @@ func (q *Queries) RestoreTrashException(ctx context.Context, id uint64) error {
 	return err
 }
 
+const searchActiveChangedExceptions = `-- name: SearchActiveChangedExceptions :many
+SELECT x.id, x.event_id, x.original_start_at, x.deleted_at, x.title, x.description, x.all_day, x.start_at, x.end_at, x.category_id, x.created_at, x.updated_at, e.id, e.title, e.description, e.all_day, e.start_at, e.end_at, e.category_id, e.repeat_type, e.repeat_weekdays, e.repeat_end_type, e.repeat_until, e.repeat_count, e.deleted_at, e.created_at, e.updated_at
+FROM event_exceptions x
+JOIN events e ON e.id = x.event_id
+WHERE e.deleted_at IS NULL
+  AND x.deleted_at IS NULL
+  AND x.title IS NOT NULL
+  AND (x.title LIKE ? ESCAPE '!' OR x.description LIKE ? ESCAPE '!')
+`
+
+type SearchActiveChangedExceptionsParams struct {
+	Pattern     sql.NullString
+	DescPattern sql.NullString
+}
+
+type SearchActiveChangedExceptionsRow struct {
+	EventException EventException
+	Event          Event
+}
+
+// 変更した回のうち、変更後のタイトル・説明が一致するもの。親もその回も削除されていないものに限る。
+// 変更した回の説明がNULLなら説明なしとして扱い、親の説明では照合しない。
+func (q *Queries) SearchActiveChangedExceptions(ctx context.Context, arg SearchActiveChangedExceptionsParams) ([]SearchActiveChangedExceptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchActiveChangedExceptions, arg.Pattern, arg.DescPattern)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchActiveChangedExceptionsRow
+	for rows.Next() {
+		var i SearchActiveChangedExceptionsRow
+		if err := rows.Scan(
+			&i.EventException.ID,
+			&i.EventException.EventID,
+			&i.EventException.OriginalStartAt,
+			&i.EventException.DeletedAt,
+			&i.EventException.Title,
+			&i.EventException.Description,
+			&i.EventException.AllDay,
+			&i.EventException.StartAt,
+			&i.EventException.EndAt,
+			&i.EventException.CategoryID,
+			&i.EventException.CreatedAt,
+			&i.EventException.UpdatedAt,
+			&i.Event.ID,
+			&i.Event.Title,
+			&i.Event.Description,
+			&i.Event.AllDay,
+			&i.Event.StartAt,
+			&i.Event.EndAt,
+			&i.Event.CategoryID,
+			&i.Event.RepeatType,
+			&i.Event.RepeatWeekdays,
+			&i.Event.RepeatEndType,
+			&i.Event.RepeatUntil,
+			&i.Event.RepeatCount,
+			&i.Event.DeletedAt,
+			&i.Event.CreatedAt,
+			&i.Event.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchActiveEventIDs = `-- name: SearchActiveEventIDs :many
+
+SELECT id FROM events
+WHERE deleted_at IS NULL
+  AND (title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')
+`
+
+type SearchActiveEventIDsParams struct {
+	Pattern     string
+	DescPattern sql.NullString
+}
+
+// ===== キーワード検索（データベース設計書 第4.4節） =====
+// pattern・desc_pattern には同じ値（LikePattern、internal/event）を渡す。説明は NULL を取りうるため別の引数にしている。エスケープ文字は '!'。照合順序は列の utf8mb4_0900_ai_ci のまま。
+// タイトル・説明が一致する有効な予定のID。
+func (q *Queries) SearchActiveEventIDs(ctx context.Context, arg SearchActiveEventIDsParams) ([]uint64, error) {
+	rows, err := q.db.QueryContext(ctx, searchActiveEventIDs, arg.Pattern, arg.DescPattern)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uint64
+	for rows.Next() {
+		var id uint64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchActiveEvents = `-- name: SearchActiveEvents :many
+SELECT id, title, description, all_day, start_at, end_at, category_id, repeat_type, repeat_weekdays, repeat_end_type, repeat_until, repeat_count, deleted_at, created_at, updated_at FROM events
+WHERE deleted_at IS NULL
+  AND (title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')
+ORDER BY start_at, id
+`
+
+type SearchActiveEventsParams struct {
+	Pattern     string
+	DescPattern sql.NullString
+}
+
+// タイトル・説明が一致する有効な予定（期間なしの検索）。
+func (q *Queries) SearchActiveEvents(ctx context.Context, arg SearchActiveEventsParams) ([]Event, error) {
+	rows, err := q.db.QueryContext(ctx, searchActiveEvents, arg.Pattern, arg.DescPattern)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Description,
+			&i.AllDay,
+			&i.StartAt,
+			&i.EndAt,
+			&i.CategoryID,
+			&i.RepeatType,
+			&i.RepeatWeekdays,
+			&i.RepeatEndType,
+			&i.RepeatUntil,
+			&i.RepeatCount,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const softDeleteActiveEvent = `-- name: SoftDeleteActiveEvent :execrows
 UPDATE events SET deleted_at = NOW()
 WHERE id = ? AND deleted_at IS NULL

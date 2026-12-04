@@ -242,8 +242,10 @@ func toRepeatCols(r event.Repeat) repeatCols {
 // ===== 一覧・取得 =====
 
 type listItem struct {
-	start time.Time
-	json  eventJSON
+	start   time.Time
+	json    eventJSON
+	changed bool      // 「この予定のみ」で変更した回
+	orig    time.Time // 変更した回の本来の開始日時
 }
 
 func occurrenceKey(id uint64, t time.Time) string {
@@ -251,9 +253,33 @@ func occurrenceKey(id uint64, t time.Time) string {
 }
 
 func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
+	fields := map[string]string{}
+	rangeStart, rangeEnd := parsePeriod(r, fields)
+	if len(fields) > 0 {
+		writeValidationError(w, fields)
+		return
+	}
+	items, err := s.collectEvents(r.Context(), rangeStart, rangeEnd)
+	if err != nil {
+		writeInternalError(w, r, err)
+		return
+	}
+	writeItems(w, items)
+}
+
+func writeItems(w http.ResponseWriter, items []listItem) {
+	res := make([]eventJSON, 0, len(items))
+	for _, it := range items {
+		res = append(res, it.json)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// parsePeriod はクエリの from・to を検証し、from の0:00から to の翌日0:00（含まない）までを返す。
+// 誤りは fields に入れる。
+func parsePeriod(r *http.Request, fields map[string]string) (time.Time, time.Time) {
 	from, okF := event.ParseDate(r.URL.Query().Get("from"))
 	to, okT := event.ParseDate(r.URL.Query().Get("to"))
-	fields := map[string]string{}
 	if !okF {
 		fields["from"] = "開始日を正しく指定してください。"
 	}
@@ -267,21 +293,7 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 			fields["to"] = "期間は366日以内で指定してください。"
 		}
 	}
-	if len(fields) > 0 {
-		writeValidationError(w, fields)
-		return
-	}
-	rangeStart, rangeEnd := from, to.AddDate(0, 0, 1) // 終了日の翌日0:00（含まない）
-	items, err := s.collectEvents(r.Context(), rangeStart, rangeEnd)
-	if err != nil {
-		writeInternalError(w, r, err)
-		return
-	}
-	res := make([]eventJSON, 0, len(items))
-	for _, it := range items {
-		res = append(res, it.json)
-	}
-	writeJSON(w, http.StatusOK, res)
+	return from, to.AddDate(0, 0, 1)
 }
 
 // collectEvents は期間に重なる単発の予定と繰り返しの各回を求める（データベース設計書 第4.2節）。
@@ -327,8 +339,14 @@ func (s *Server) collectEvents(ctx context.Context, rangeStart, rangeEnd time.Ti
 		if !repeatOf(e).IsOccurrence(e.StartAt, x.OriginalStartAt) {
 			continue // 規則から求まらない回は表示しない（規則の変更時に破棄されるため通常は無い）
 		}
-		items = append(items, listItem{start: x.StartAt.Time, json: toExceptionJSON(e, x)})
+		items = append(items, listItem{start: x.StartAt.Time, json: toExceptionJSON(e, x), changed: true, orig: x.OriginalStartAt})
 	}
+	sortItems(items)
+	return items, nil
+}
+
+// sortItems は開始日時・予定ID・本来の開始日時の順に並べる。
+func sortItems(items []listItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if !a.start.Equal(b.start) {
@@ -339,7 +357,6 @@ func (s *Server) collectEvents(ctx context.Context, rangeStart, rangeEnd time.Ti
 		}
 		return str(a.json.OriginalStart) < str(b.json.OriginalStart)
 	})
-	return items, nil
 }
 
 // getEvent は予定（繰り返し予定は元の予定と繰り返し規則）を返す。
