@@ -395,9 +395,20 @@ func TestTrashExpiryAndPurge(t *testing.T) {
 		}
 	}
 
+	// 開発用DBの古い行も対象になるため、PurgeExpiredEvents と同じ条件で事前に数える。
+	// RowsAffected は events の行だけを数える（外部キーで消える例外の行は含まない）。
+	// NOW() は文ごとに決まるため、数えた後に30日の境目を越える古い行があると n が増える。そのため下限で確かめる
+	var want int64
+	if err := tx.QueryRow("SELECT COUNT(*) FROM events WHERE deleted_at < NOW() - INTERVAL 30 DAY").Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	var ours int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM events WHERE deleted_at < NOW() - INTERVAL 30 DAY AND id IN (?, ?)", old.ID, oldSeries.ID).Scan(&ours); err != nil || ours != 2 {
+		t.Fatalf("完全削除の対象に old・oldSeries が含まれていません: %d %v", ours, err)
+	}
 	n, err := PurgeExpired(t.Context(), tx)
-	if err != nil || n < 2 { // old と oldSeries（開発用DBの古い行が加わることがある）
-		t.Fatalf("完全削除 = %d %v", n, err)
+	if err != nil || n < want {
+		t.Fatalf("完全削除 = %d %v, want %d 以上", n, err, want)
 	}
 	exists := func(q string, id uint64) bool {
 		var v int

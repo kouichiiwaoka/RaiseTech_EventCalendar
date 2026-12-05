@@ -26,6 +26,8 @@ func TestNameKey(t *testing.T) {
 }
 
 func TestPrepare(t *testing.T) {
+	// 書式文字：ゼロ幅スペース、単語結合子、BOM（ゼロ幅のノーブレークスペース）、ソフトハイフン
+	zwsp, wj, bom, shy := string(rune(0x200B)), string(rune(0x2060)), string(rune(0xFEFF)), string(rune(0x00AD))
 	tests := []struct {
 		name, color string
 		wantName    string
@@ -36,6 +38,12 @@ func TestPrepare(t *testing.T) {
 		{name: strings.Repeat("あ", 31), color: "red", wantErrs: map[string]string{"name": MsgNameTooLong}},
 		{name: "", color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
 		{name: " 　 ", color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		// ゼロ幅スペースなどの見えない文字（書式文字）だけの名前も空欄と同じ
+		{name: zwsp, color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		{name: " " + zwsp + wj + bom + " ", color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		{name: shy, color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		{name: "\t\n", color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		{name: "a" + zwsp, color: "red", wantName: "a" + zwsp}, // 見える文字があれば保存する
 		{name: "趣味", color: "black", wantErrs: map[string]string{"color": MsgColorInvalid}},
 		{name: "", color: "", wantErrs: map[string]string{"name": MsgNameRequired, "color": MsgColorInvalid}},
 		// U+FDFA はNFKCで18文字に展開される。30文字でも name_key が120文字を超える

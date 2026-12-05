@@ -510,6 +510,49 @@ describe('画面の定期更新（F-16）', () => {
     expect(warning()).toBeTruthy()
   })
 
+  it('再取得の進行中に「再試行」を押すと、進行中の要求を中断して直ちに取り直す', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => json({ error: 'x' }, 500)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(warning()).toBeTruthy())
+
+    // 1回目の再試行は応答が返らないまま進行中になる
+    handler = () => new Promise<Response>(() => {})
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    expect(eventCalls()).toBe(3)
+    const first = lastSignal()
+
+    // 進行中にもう一度押すと、前の要求を中断して新しい要求を出す
+    handler = okApi([makeEvent(8, '再試行の結果', t('2026-12-10', '10:00'), t('2026-12-10', '11:00'))])
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    expect(eventCalls()).toBe(4)
+    expect(first.aborted).toBe(true)
+    await flush()
+    expect(screen.getByText('再試行の結果')).toBeTruthy()
+    // 中断された要求は失敗として扱わない
+    expect(warning()).toBeNull()
+  })
+
+  it('「再試行」で割り込んだ後も、定期更新は進行中の再取得に重ねない', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => json({ error: 'x' }, 500)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(warning()).toBeTruthy())
+
+    handler = () => new Promise<Response>(() => {})
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await flush() // 中断された1回目の要求の後始末を終わらせる
+    expect(eventCalls()).toBe(4)
+    // 2回目の再試行は進行中のため、定期更新・タブ再表示は要求を出さない
+    await vi.advanceTimersByTimeAsync(30_000)
+    setVisibility('visible')
+    await flush()
+    expect(eventCalls()).toBe(4)
+  })
+
   it('「再試行」が成功したら警告を消す', async () => {
     renderApp()
     await screen.findByText('会議')
