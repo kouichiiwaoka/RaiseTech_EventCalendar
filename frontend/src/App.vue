@@ -21,7 +21,7 @@ const query = computed(() => ({
   from: toIsoDate(range.value.start),
   to: toIsoDate(range.value.end),
 }))
-const { events, categories, status, reload } = useEvents(query)
+const { events, categories, status, refreshError, reload, refresh } = useEvents(query)
 
 const spans = computed(() => events.value.map(eventSpan))
 const days = computed(() => {
@@ -45,6 +45,10 @@ function colorOf(ev: CalendarEvent) {
       @next="goNext"
       @change-view="setView"
     />
+    <div v-if="status === 'ready' && refreshError" class="refresh-error" role="status">
+      <span>⚠ 最新の予定を取得できませんでした。表示が最新でない可能性があります。</span>
+      <button type="button" @click="refresh">再試行</button>
+    </div>
     <main class="body">
       <p v-if="status === 'loading'" class="message" role="status">読み込み中</p>
       <div v-else-if="status === 'error'" class="message" role="alert">
@@ -91,10 +95,20 @@ function colorOf(ev: CalendarEvent) {
   padding: 24px;
   color: #616161;
 }
+.refresh-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #fff8e1;
+  border-bottom: 1px solid #ffe082;
+  color: #5d4037;
+}
 .message p {
   margin: 0 0 8px;
 }
-.message button {
+.message button,
+.refresh-error button {
   padding: 4px 12px;
   border: 1px solid #bbb;
   border-radius: 4px;

@@ -1,22 +1,32 @@
-import { ref, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { fetchCategories, fetchEvents, type CalendarEvent, type Category } from '@/lib/api'
 
 export type LoadStatus = 'loading' | 'ready' | 'error'
 
+/** 定期更新の間隔（F-16） */
+export const REFRESH_INTERVAL_MS = 30_000
+
+/** ok: 反映した / failed: 取得に失敗した / stale: より新しい要求が出たため反映しない */
+type FetchResult = 'ok' | 'failed' | 'stale'
+
 /**
  * 表示中の期間の予定とカテゴリを取得する。期間が変わるたびに取り直す。
  * 期間を続けて移動したときは、最後に出した要求の応答だけを反映する。
+ * 表示中は30秒ごとと、タブが再び表示されたときに、表示を変えずに再取得する（F-16）。
  */
 export function useEvents(range: Ref<{ from: string; to: string }>) {
   const events = ref<CalendarEvent[]>([])
   const categories = ref<Category[]>([])
   const status = ref<LoadStatus>('loading')
+  /** 再取得に失敗し、表示が最新でない可能性がある */
+  const refreshError = ref(false)
 
   let latest = 0
   let controller: AbortController | null = null
+  let refreshing = false
 
-  /** 取得して反映する。成功したら true。表示の状態（読み込み中など）は変えない */
-  async function fetchPeriod(): Promise<boolean> {
+  /** 取得して反映する。表示の状態（読み込み中など）は変えない */
+  async function fetchPeriod(): Promise<FetchResult> {
     const id = ++latest
     controller?.abort()
     controller = new AbortController()
@@ -26,12 +36,13 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
         fetchEvents(from, to, controller.signal),
         fetchCategories(controller.signal),
       ])
-      if (id !== latest) return false
+      if (id !== latest) return 'stale'
       events.value = evs
       categories.value = cats
-      return true
+      return 'ok'
     } catch {
-      return false
+      // 新しい要求に中断された場合は失敗として扱わない
+      return id !== latest ? 'stale' : 'failed'
     }
   }
 
@@ -39,13 +50,43 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
   async function load() {
     const id = latest + 1
     status.value = 'loading'
-    const ok = await fetchPeriod()
+    refreshError.value = false
+    const result = await fetchPeriod()
     if (id !== latest) return // より新しい要求が出ている
-    status.value = ok ? 'ready' : 'error'
+    status.value = result === 'ok' ? 'ready' : 'error'
+  }
+
+  /**
+   * 表示を変えずに再取得する（定期更新・タブ再表示・再試行）。
+   * 予定を表示しているときだけ行い、再取得の進行中は重ねて出さない。
+   */
+  async function refresh() {
+    if (status.value !== 'ready' || refreshing) return
+    refreshing = true
+    try {
+      const result = await fetchPeriod()
+      if (result === 'ok') refreshError.value = false
+      else if (result === 'failed') refreshError.value = true
+    } finally {
+      refreshing = false
+    }
   }
 
   // 同じ期間のまま基準日だけ変わった場合は取り直さない
   watch(() => `${range.value.from}|${range.value.to}`, load, { immediate: true })
 
-  return { events, categories, status, reload: load }
+  const timer = setInterval(() => {
+    if (document.visibilityState === 'visible') void refresh()
+  }, REFRESH_INTERVAL_MS)
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') void refresh()
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  onScopeDispose(() => {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    controller?.abort()
+  })
+
+  return { events, categories, status, refreshError, reload: load, refresh }
 }
