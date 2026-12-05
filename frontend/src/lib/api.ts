@@ -31,13 +31,39 @@ export type Category = {
   color: string
 }
 
+/** 予定の追加・編集で送る項目（backend/README.md「予定のAPI」） */
+export type EventInput = {
+  title: string
+  description: string | null
+  allDay: boolean
+  start: string
+  end: string
+  categoryId: number | null
+  repeat: Repeat | null
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** エラーの応答の code（validation_error など） */
+    readonly code?: string,
+    /** 入力の誤り。項目名（repeat.count など）と文言 */
+    readonly fields?: Record<string, string>,
   ) {
     super(message)
     this.name = 'ApiError'
+  }
+}
+
+/** エラーの応答 {"error":{"code","message","fields"}} を読む。読めなければ状態コードだけの ApiError */
+async function toApiError(res: Response): Promise<ApiError> {
+  try {
+    const body = (await res.json()) as { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+    const e = body.error
+    return new ApiError(e?.message ?? `HTTP ${res.status}`, res.status, e?.code, e?.fields ?? undefined)
+  } catch {
+    return new ApiError(`HTTP ${res.status}`, res.status)
   }
 }
 
@@ -73,4 +99,28 @@ export function fetchTrash(signal?: AbortSignal) {
 
 export function fetchCategories(signal?: AbortSignal) {
   return getJson<Category[]>('/api/categories', signal)
+}
+
+async function sendJson<T>(method: string, path: string, body: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError('接続できませんでした')
+  }
+  if (!res.ok) throw await toApiError(res)
+  try {
+    return (await res.json()) as T
+  } catch {
+    throw new ApiError('応答を読めませんでした', res.status)
+  }
+}
+
+/** 予定を追加する。入力の誤りは 400 の ApiError（fields 付き） */
+export function createEvent(input: EventInput) {
+  return sendJson<CalendarEvent>('POST', '/api/events', input)
 }

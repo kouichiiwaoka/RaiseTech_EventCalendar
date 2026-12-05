@@ -7,6 +7,7 @@ const emit = defineEmits<{
   prev: []
   next: []
   changeView: [view: ViewType]
+  add: []
 }>()
 
 const views: { value: ViewType; label: string }[] = [
@@ -36,6 +37,7 @@ const views: { value: ViewType; label: string }[] = [
         {{ v.label }}
       </button>
     </div>
+    <button type="button" class="add" @click="emit('add')">＋予定を追加</button>
   </header>
 </template>
 
@@ -65,6 +67,13 @@ button {
 }
 .views {
   display: flex;
+  margin-left: auto;
+}
+.add {
+  margin-left: 16px;
+  border-color: #1565c0;
+  background: #1565c0;
+  color: #fff;
 }
 .views button {
   border-radius: 0;
