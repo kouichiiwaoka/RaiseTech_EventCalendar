@@ -9,6 +9,7 @@ import {
   weekdayLabel,
   type CalendarDate,
 } from '@/lib/date'
+import { eventButtonLabel } from '@/lib/eventDetail'
 import { allDayBars, formatMinute, timedBlocks, type EventSpan } from '@/lib/eventLayout'
 
 /** 1時間あたりの高さ（px） */
@@ -23,7 +24,7 @@ const props = defineProps<{
   /** 列の見出しの日付から日表示へ移れるか（週表示のみ） */
   dayLinks: boolean
 }>()
-const emit = defineEmits<{ openDay: [date: CalendarDate] }>()
+const emit = defineEmits<{ openDay: [date: CalendarDate]; openEvent: [event: CalendarEvent] }>()
 
 // 現在時刻の線。1分ごとに位置を更新し、日付が変われば線を出す列も変わる
 const current = ref(props.now())
@@ -89,10 +90,13 @@ function dateKey(d: CalendarDate) {
           gridTemplateRows: `repeat(${Math.max(1, allDay.laneCount)}, 22px)`,
         }"
       >
-        <div
+        <button
           v-for="bar in allDay.bars"
           :key="bar.span.key"
+          type="button"
           class="bar"
+          :aria-label="eventButtonLabel(bar.span.event)"
+          @click="emit('openEvent', bar.span.event)"
           :style="{
             gridColumn: `${bar.column + 1} / span ${bar.columnSpan}`,
             gridRow: bar.lane + 1,
@@ -100,7 +104,7 @@ function dateKey(d: CalendarDate) {
           }"
         >
           {{ bar.continued ? '（続き）' : '' }}{{ bar.span.event.title }}
-        </div>
+        </button>
       </div>
     </div>
 
@@ -116,10 +120,13 @@ function dateKey(d: CalendarDate) {
           :data-date="dateKey(c.date)"
         >
           <div v-for="h in hours" :key="h" class="hour-line"></div>
-          <div
+          <button
             v-for="b in c.blocks"
             :key="b.span.key"
+            type="button"
             class="block"
+            :aria-label="eventButtonLabel(b.span.event)"
+            @click="emit('openEvent', b.span.event)"
             :class="{ compact: b.endMinute - b.startMinute < 45 }"
             :style="{
               top: `${(b.startMinute / 60) * HOUR_HEIGHT}px`,
@@ -131,7 +138,7 @@ function dateKey(d: CalendarDate) {
           >
             <span class="title">{{ b.span.event.title }}</span>
             <span class="time">{{ formatMinute(b.startMinute) }}〜{{ formatMinute(b.endMinute) }}</span>
-          </div>
+          </button>
           <div
             v-if="c.isToday"
             class="now-line"
@@ -196,10 +203,15 @@ function dateKey(d: CalendarDate) {
   border-left: 1px solid #ddd;
 }
 .bar {
+  min-width: 0;
   margin: 0 2px;
   padding: 0 4px;
   overflow: hidden;
+  border: none;
   border-radius: 3px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   font-size: 0.8rem;
   line-height: 22px;
   white-space: nowrap;
@@ -239,10 +251,16 @@ function dateKey(d: CalendarDate) {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  /* 15分の予定（12px）でもタイトルの1行が切れないようにする。次の予定と少し重なってもよい */
+  min-height: 20px;
+  margin: 0;
   padding: 1px 4px;
   overflow: hidden;
   border: 1px solid #fff;
   border-radius: 4px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   font-size: 0.75rem;
   line-height: 1.3;
   color: #fff;

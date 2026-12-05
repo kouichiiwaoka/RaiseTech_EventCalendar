@@ -125,10 +125,12 @@ curl http://127.0.0.1:8081/api/health
 | `POST /api/events/{id}/restore?occurrence={originalStart}` | なし | 200。ゴミ箱から戻した回 |
 
 ```json
-{"id":1,"originalStart":null,"title":"打ち合わせ","description":"資料を持参","allDay":false,"start":"2026-12-03T10:00:00+09:00","end":"2026-12-03T11:00:00+09:00","categoryId":1,"repeat":null}
-{"id":2,"originalStart":null,"title":"旅行","description":null,"allDay":true,"start":"2026-12-31","end":"2027-01-02","categoryId":null,"repeat":null}
-{"id":3,"originalStart":"2026-12-07T09:00:00+09:00","title":"定例","description":null,"allDay":false,"start":"2026-12-07T09:00:00+09:00","end":"2026-12-07T09:30:00+09:00","categoryId":null,"repeat":{"type":"weekly","weekdays":["MO","WE"],"endType":"count","until":null,"count":10}}
+{"id":1,"originalStart":null,"title":"打ち合わせ","description":"資料を持参","allDay":false,"start":"2026-12-03T10:00:00+09:00","end":"2026-12-03T11:00:00+09:00","categoryId":1,"repeat":null,"modified":false}
+{"id":2,"originalStart":null,"title":"旅行","description":null,"allDay":true,"start":"2026-12-31","end":"2027-01-02","categoryId":null,"repeat":null,"modified":false}
+{"id":3,"originalStart":"2026-12-07T09:00:00+09:00","title":"定例","description":null,"allDay":false,"start":"2026-12-07T09:00:00+09:00","end":"2026-12-07T09:30:00+09:00","categoryId":null,"repeat":{"type":"weekly","weekdays":["MO","WE"],"endType":"count","until":null,"count":10},"modified":false}
 ```
+
+- `modified` は応答だけの項目で、「この予定のみ」で内容を変更した回なら `true` です（一覧・検索・ゴミ箱・回の編集と復元の応答）。追加・編集の本文には含めません（知らない項目として400になります）。
 
 - 時刻付き予定の `start`・`end` は、タイムゾーンを含むISO 8601（RFC 3339、秒まで）で送ります。日本時間以外で送った値は日本時間に変換して保存し、`+09:00` で返します。
 - 終日予定（`allDay: true`）は `start`・`end` を日付（`2026-12-03`）で送り、日付で返します。1日だけの予定は同じ日付を送ります。
