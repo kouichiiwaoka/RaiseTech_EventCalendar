@@ -1224,4 +1224,143 @@ describe('予定の追加（MDL-02）', () => {
     expect(value('タイトル*')).toHaveLength(101)
     expect(posts).toHaveLength(0)
   })
+
+  describe('空いている日付・時間帯を選んで開く（画面設計書 第4.2・4.3節）', () => {
+    const cell = (key: string) => document.querySelector<HTMLElement>(`td[data-date="${key}"]`)!
+    const column = (key: string) => document.querySelector<HTMLElement>(`.day-col[data-date="${key}"]`)!
+    const allDayCell = (key: string) => document.querySelector<HTMLElement>(`.all-day-cell[data-date="${key}"]`)!
+    /** 列の上端を top に置いたときに、上端から y px の位置を押す（jsdom は配置を計算しないため位置をまねる） */
+    async function clickColumn(el: HTMLElement, y: number, top = 0) {
+      el.getBoundingClientRect = () => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) })
+      await fireEvent.click(el, { clientY: top + y })
+    }
+    async function showView(name: '週' | '日') {
+      renderApp()
+      await screen.findByRole('table')
+      await fireEvent.click(screen.getByRole('button', { name }))
+      await screen.findByTestId('time-scroller')
+    }
+
+    it('月表示で日付の空いている部分を選ぶと、その日の次の正時から1時間で開く（前後の月の日付も）', async () => {
+      renderApp()
+      await screen.findByRole('table')
+      await fireEvent.click(cell('2026-12-3'))
+      expect(value('開始日')).toBe('2026-12-03')
+      expect(value('開始時刻')).toBe('11:00')
+      expect(value('終了日')).toBe('2026-12-03')
+      expect(value('終了時刻')).toBe('12:00')
+      expect((q().getByLabelText('終日') as HTMLInputElement).checked).toBe(false)
+      expect(document.activeElement).toBe(q().getByLabelText(/タイトル/))
+      await fireEvent.click(q().getByRole('button', { name: 'キャンセル' }))
+      await fireEvent.click(cell('2027-1-2'))
+      expect(value('開始日')).toBe('2027-01-02')
+    })
+
+    it('月表示で予定・日付の数字・「他N件」を選んでも追加は開かず、本来の動作をする', async () => {
+      renderApp()
+      await screen.findByRole('table')
+      await fireEvent.click(screen.getByRole('button', { name: /会議/ }))
+      expect(screen.queryByRole('dialog', { name: '予定を追加' })).toBeNull()
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      await fireEvent.keyDown(document, { key: 'Escape' })
+      await fireEvent.click(screen.getByRole('button', { name: /他1件/ }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(heading()).toBe('2026年12月5日（土）')
+    })
+
+    it('月表示の日付の数字では追加を開かず日表示へ移る', async () => {
+      renderApp()
+      await screen.findByRole('table')
+      await fireEvent.click(screen.getByRole('button', { name: '12月3日の日表示' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(heading()).toBe('2026年12月3日（木）')
+    })
+
+    it('週表示の時間軸を選ぶと、30分単位に切り捨てた時刻から1時間で開く', async () => {
+      await showView('週')
+      await clickColumn(column('2026-12-2'), 10.9 * 48) // 10:54
+      expect(value('開始日')).toBe('2026-12-02')
+      expect(value('開始時刻')).toBe('10:30')
+      expect(value('終了時刻')).toBe('11:30')
+    })
+
+    it('現在時刻の線の上を押しても、空いている時間帯として開く', async () => {
+      await showView('週')
+      const line = screen.getByTestId('now-line')
+      column('2026-12-5').getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) })
+      await fireEvent.click(line, { clientY: 10 * 48 })
+      expect([value('開始日'), value('開始時刻')]).toEqual(['2026-12-05', '10:00'])
+    })
+
+    it('スクロールした後（列の上端が −384px）も、押した位置の時刻で開く', async () => {
+      await showView('週')
+      // 画面上の上から100pxの位置 = 列の上端から484px = 10:05
+      await clickColumn(column('2026-12-1'), 484, -384)
+      expect(value('開始時刻')).toBe('10:00')
+      expect(value('終了時刻')).toBe('11:00')
+    })
+
+    it('時間軸の23:30以降は翌0:30まで、列の下端（24:00）も23:30から', async () => {
+      await showView('週')
+      await clickColumn(column('2026-12-5'), 23.75 * 48)
+      expect([value('開始日'), value('開始時刻'), value('終了日'), value('終了時刻')]).toEqual([
+        '2026-12-05', '23:30', '2026-12-06', '00:30',
+      ])
+      await fireEvent.click(q().getByRole('button', { name: 'キャンセル' }))
+      await clickColumn(column('2026-12-5'), 24 * 48)
+      expect(value('開始時刻')).toBe('23:30')
+    })
+
+    it('時間軸の予定の枠を選んでも追加は開かず、詳細を開く', async () => {
+      await showView('週')
+      const block = within(column('2026-12-5')).getByRole('button', { name: /昼食/ })
+      await fireEvent.click(block)
+      expect(screen.queryByRole('dialog', { name: '予定を追加' })).toBeNull()
+      expect(screen.getByRole('dialog')).toBeTruthy()
+    })
+
+    it('週表示の終日欄の空き部分を選ぶと、その日の終日予定で開く。帯を選ぶと詳細を開く', async () => {
+      await showView('週')
+      await fireEvent.click(allDayCell('2026-12-3'))
+      expect((q().getByLabelText('終日') as HTMLInputElement).checked).toBe(true)
+      expect(value('開始日')).toBe('2026-12-03')
+      expect(value('終了日')).toBe('2026-12-03')
+      await fireEvent.click(q().getByRole('button', { name: 'キャンセル' }))
+      await fireEvent.click(screen.getByRole('button', { name: /出張/ }))
+      expect(screen.queryByRole('dialog', { name: '予定を追加' })).toBeNull()
+    })
+
+    it('日表示の時間軸・終日欄でも、表示中の日で開く', async () => {
+      await showView('日')
+      await clickColumn(column('2026-12-5'), 14 * 48)
+      expect([value('開始日'), value('開始時刻')]).toEqual(['2026-12-05', '14:00'])
+      await fireEvent.click(q().getByRole('button', { name: 'キャンセル' }))
+      await fireEvent.click(allDayCell('2026-12-5'))
+      expect(value('開始日')).toBe('2026-12-05')
+      expect((q().getByLabelText('終日') as HTMLInputElement).checked).toBe(true)
+    })
+
+    it('空き部分から開いて保存すると、初期値どおりに送って閉じる', async () => {
+      await showView('週')
+      await clickColumn(column('2026-12-2'), 10.5 * 48)
+      await fireEvent.update(q().getByLabelText(/タイトル/), '面談')
+      await fireEvent.click(q().getByRole('button', { name: '保存' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(posts[0]!.body).toMatchObject({
+        title: '面談',
+        allDay: false,
+        start: '2026-12-02T10:30:00+09:00',
+        end: '2026-12-02T11:30:00+09:00',
+      })
+      // 空き部分はフォーカスを受けないため、閉じた後は body のまま
+      expect(document.activeElement).toBe(document.body)
+      await screen.findByRole('button', { name: /面談/ })
+
+      await fireEvent.click(allDayCell('2026-12-4'))
+      await fireEvent.update(q().getByLabelText(/タイトル/), '休暇')
+      await fireEvent.click(q().getByRole('button', { name: '保存' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(posts[1]!.body).toMatchObject({ allDay: true, start: '2026-12-04', end: '2026-12-04' })
+    })
+  })
 })

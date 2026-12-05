@@ -24,7 +24,20 @@ const props = defineProps<{
   /** 列の見出しの日付から日表示へ移れるか（週表示のみ） */
   dayLinks: boolean
 }>()
-const emit = defineEmits<{ openDay: [date: CalendarDate]; openEvent: [event: CalendarEvent] }>()
+const emit = defineEmits<{
+  openDay: [date: CalendarDate]
+  openEvent: [event: CalendarEvent]
+  addAt: [date: CalendarDate, minute: number]
+  addAllDay: [date: CalendarDate]
+}>()
+
+// 時間軸の空いている時間帯（予定の枠以外）を選んだら、列の上端からの位置を分にして追加を開く（画面設計書 第4.3節）。
+// 列はスクロール領域の中にあるため、上端の位置にスクロール量が反映される
+function onColumnClick(e: MouseEvent, date: CalendarDate) {
+  if ((e.target as Element).closest('button')) return
+  const top = (e.currentTarget as HTMLElement).getBoundingClientRect().top
+  emit('addAt', date, ((e.clientY - top) / HOUR_HEIGHT) * 60)
+}
 
 // 現在時刻の線。1分ごとに位置を更新し、日付が変われば線を出す列も変わる
 const current = ref(props.now())
@@ -90,6 +103,15 @@ function dateKey(d: CalendarDate) {
           gridTemplateRows: `repeat(${Math.max(1, allDay.laneCount)}, 22px)`,
         }"
       >
+        <!-- 終日欄の各日の空き部分。帯より先に置き、帯の下に重ねる -->
+        <div
+          v-for="(d, i) in days"
+          :key="`cell-${dateKey(d)}`"
+          class="all-day-cell"
+          :data-date="dateKey(d)"
+          :style="{ gridColumn: i + 1, gridRow: '1 / -1' }"
+          @click="emit('addAllDay', d)"
+        ></div>
         <button
           v-for="bar in allDay.bars"
           :key="bar.span.key"
@@ -118,6 +140,7 @@ function dateKey(d: CalendarDate) {
           :key="dateKey(c.date)"
           class="day-col"
           :data-date="dateKey(c.date)"
+          @click="onColumnClick($event, c.date)"
         >
           <div v-for="h in hours" :key="h" class="hour-line"></div>
           <button
@@ -201,6 +224,9 @@ function dateKey(d: CalendarDate) {
   gap: 2px;
   padding: 2px 0;
   border-left: 1px solid #ddd;
+}
+.all-day-cell {
+  min-width: 0;
 }
 .bar {
   min-width: 0;

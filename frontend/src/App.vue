@@ -10,9 +10,15 @@ import { useEventDetail } from '@/composables/useEventDetail'
 import { useEvents } from '@/composables/useEvents'
 import type { CalendarEvent } from '@/lib/api'
 import { displayColor } from '@/lib/categoryColor'
-import { addDays, diffDays, toIsoDate, visibleRange } from '@/lib/date'
+import { addDays, diffDays, toIsoDate, visibleRange, type CalendarDate } from '@/lib/date'
 import { eventSpan } from '@/lib/eventLayout'
-import { newEventForm, type EventForm as EventFormValue } from '@/lib/eventForm'
+import {
+  allDayFormOn,
+  formAtMinute,
+  formOnDate,
+  newEventForm,
+  type EventForm as EventFormValue,
+} from '@/lib/eventForm'
 
 const props = defineProps<{ now?: () => Date }>()
 const now = props.now ?? (() => new Date())
@@ -63,10 +69,17 @@ async function closeEvent() {
 
 // 予定の追加モーダル（MDL-02）。開くたびに初期値を求め直す
 const addForm = ref<EventFormValue | null>(null)
-function openAdd() {
+function openAddWith(form: EventFormValue) {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  addForm.value = newEventForm(baseDate.value, view.value, now())
+  addForm.value = form
 }
+function openAdd() {
+  openAddWith(newEventForm(baseDate.value, view.value, now()))
+}
+// 空いている日付・時間帯を選んだとき（画面設計書 第4.2・4.3節）
+const addOnDate = (d: CalendarDate) => openAddWith(formOnDate(d, now()))
+const addAtMinute = (d: CalendarDate, minute: number) => openAddWith(formAtMinute(d, minute))
+const addAllDay = (d: CalendarDate) => openAddWith(allDayFormOn(d))
 async function closeAdd() {
   addForm.value = null
   await restoreFocus()
@@ -111,6 +124,7 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
           :color-of="colorOf"
           @open-day="goToDay"
           @open-event="openEvent"
+          @add-on="addOnDate"
         />
         <TimeGrid
           v-else
@@ -122,6 +136,8 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
           :day-links="view === 'week'"
           @open-day="goToDay"
           @open-event="openEvent"
+          @add-at="addAtMinute"
+          @add-all-day="addAllDay"
         />
       </main>
     </div>

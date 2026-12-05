@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   changeAllDay,
   changeStart,
+  allDayFormOn,
   firstErrorField,
+  formAtMinute,
+  formOnDate,
   newEventForm,
   toEventInput,
   validateForm,
@@ -160,5 +163,41 @@ describe('送信する本文', () => {
   it('毎月・終了日は曜日と回数を送らない', () => {
     const b = toEventInput(form({ repeatType: 'monthly', endType: 'until', until: '2027-03-05', count: '3' }))
     expect(b.repeat).toEqual({ type: 'monthly', weekdays: null, endType: 'until', until: '2027-03-05', count: null })
+  })
+})
+
+describe('空いている日付・時間帯を選んだときの初期値', () => {
+  const slot = (f: EventForm) => [f.allDay, f.startDate, f.startTime, f.endDate, f.endTime]
+
+  it('月表示は、その日の次の正時から1時間の時刻付き予定。曜日はその日', () => {
+    const f = formOnDate({ year: 2026, month: 12, day: 3 }, jst('2026-12-05T10:20:00'))
+    expect(slot(f)).toEqual([false, '2026-12-03', '11:00', '2026-12-03', '12:00'])
+    expect(f.weekdays).toEqual(['TH'])
+    expect(f.title).toBe('')
+    expect(f.repeatType).toBe('none')
+  })
+
+  it('月表示で現在が23時台なら23:00〜翌0:00（年末は翌年へ）', () => {
+    const f = formOnDate({ year: 2026, month: 12, day: 31 }, jst('2026-12-05T23:30:00'))
+    expect(slot(f)).toEqual([false, '2026-12-31', '23:00', '2027-01-01', '00:00'])
+  })
+
+  it('時間軸は30分単位に切り捨てた時刻から1時間', () => {
+    expect(slot(formAtMinute(dec5, 625))).toEqual([false, '2026-12-05', '10:00', '2026-12-05', '11:00'])
+    expect(slot(formAtMinute(dec5, 659.9))).toEqual([false, '2026-12-05', '10:30', '2026-12-05', '11:30'])
+    expect(slot(formAtMinute(dec5, 0))).toEqual([false, '2026-12-05', '00:00', '2026-12-05', '01:00'])
+  })
+
+  it('23:30以降は翌0:30まで。範囲外の値は0:00〜23:30に収める', () => {
+    expect(slot(formAtMinute(dec5, 1430))).toEqual([false, '2026-12-05', '23:30', '2026-12-06', '00:30'])
+    expect(slot(formAtMinute(dec5, 1440))).toEqual([false, '2026-12-05', '23:30', '2026-12-06', '00:30'])
+    expect(slot(formAtMinute(dec5, -5))).toEqual([false, '2026-12-05', '00:00', '2026-12-05', '01:00'])
+  })
+
+  it('終日欄は、その日の終日予定。送る本文も日付だけ', () => {
+    const f = allDayFormOn(dec5)
+    expect([f.allDay, f.startDate, f.endDate]).toEqual([true, '2026-12-05', '2026-12-05'])
+    expect(f.weekdays).toEqual(['SA'])
+    expect(toEventInput({ ...f, title: '休暇' })).toMatchObject({ allDay: true, start: '2026-12-05', end: '2026-12-05' })
   })
 })

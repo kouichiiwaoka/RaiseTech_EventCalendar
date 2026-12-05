@@ -12,7 +12,17 @@ const props = defineProps<{
   spans: EventSpan[]
   colorOf: (ev: CalendarEvent) => string
 }>()
-const emit = defineEmits<{ openDay: [date: CalendarDate]; openEvent: [event: CalendarEvent] }>()
+const emit = defineEmits<{
+  openDay: [date: CalendarDate]
+  openEvent: [event: CalendarEvent]
+  addOn: [date: CalendarDate]
+}>()
+
+// 日付の空いている部分（ボタン以外）を選んだら追加を開く（画面設計書 第4.2節）
+function onCellClick(e: MouseEvent, date: CalendarDate) {
+  if ((e.target as Element).closest('button')) return
+  emit('addOn', date)
+}
 
 const weeks = computed(() =>
   monthGridDates(props.year, props.month).map((week) =>
@@ -40,6 +50,7 @@ function dateKey(d: CalendarDate) {
           :key="dateKey(d)"
           :class="{ outside: d.month !== month }"
           :data-date="dateKey(d)"
+          @click="onCellClick($event, d)"
         >
           <button
             type="button"

@@ -107,6 +107,47 @@ export function displayedPeriod(base: CalendarDate, view: ViewType) {
   return visibleRange(base, view)
 }
 
+function formWith(date: CalendarDate, slot: Pick<EventForm, 'allDay' | 'startDate' | 'startTime' | 'endDate' | 'endTime'>): EventForm {
+  return {
+    title: '',
+    ...slot,
+    repeatType: 'none',
+    weekdays: [WEEKDAY_CODES[dayOfWeek(date)]!],
+    endType: 'none',
+    until: '',
+    count: '',
+    categoryId: null,
+    description: '',
+  }
+}
+
+/** 月表示で日付の空いている部分を選んだときの初期値（画面設計書 第4.2節） */
+export function formOnDate(date: CalendarDate, now: Date): EventForm {
+  return formWith(date, { allDay: false, ...nextHourSlot(date, now) })
+}
+
+/**
+ * 週・日表示で時間軸の空いている時間帯を選んだときの初期値（画面設計書 第4.3節）。
+ * 選んだ位置（0時からの分）を30分単位に切り捨てた時刻から1時間。範囲外の値は0:00〜23:30に収める。
+ */
+export function formAtMinute(date: CalendarDate, minute: number): EventForm {
+  const start = Math.min(Math.max(Math.floor(minute / 30) * 30, 0), 23 * 60 + 30)
+  const end = start + 60
+  return formWith(date, {
+    allDay: false,
+    startDate: toIsoDate(date),
+    startTime: formatTime(start),
+    endDate: toIsoDate(end >= 1440 ? addDays(date, 1) : date),
+    endTime: formatTime(end % 1440),
+  })
+}
+
+/** 週・日表示で終日欄の空いている部分を選んだときの初期値（その日の終日予定） */
+export function allDayFormOn(date: CalendarDate): EventForm {
+  const iso = toIsoDate(date)
+  return formWith(date, { allDay: true, startDate: iso, startTime: '', endDate: iso, endTime: '' })
+}
+
 /**
  * 「＋予定を追加」の初期値（画面設計書 第4.1節）。
  * 表示中の期間に今日を含む場合は今日、含まない場合は期間の初日の、次の正時から1時間。
@@ -116,18 +157,7 @@ export function newEventForm(base: CalendarDate, view: ViewType, now: Date): Eve
   const today = todayInTokyo(now)
   const inPeriod = diffDays(start, today) >= 0 && diffDays(today, end) >= 0
   const date = inPeriod ? today : start
-  return {
-    title: '',
-    allDay: false,
-    ...nextHourSlot(date, now),
-    repeatType: 'none',
-    weekdays: [WEEKDAY_CODES[dayOfWeek(date)]!],
-    endType: 'none',
-    until: '',
-    count: '',
-    categoryId: null,
-    description: '',
-  }
+  return formWith(date, { allDay: false, ...nextHourSlot(date, now) })
 }
 
 /** 開始日の曜日の値 */
