@@ -33,9 +33,18 @@ const sampleEvents: CalendarEvent[] = [
 
 type Handler = (url: URL) => Promise<Response> | Response
 let handler: Handler
-const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>((input) =>
-  Promise.resolve(handler(new URL(String(input), 'http://localhost'))),
+// 本物の fetch と同じく、signal が中断されたら AbortError で失敗させる
+const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+  (input, init) =>
+    new Promise<Response>((resolve, reject) => {
+      const signal = init?.signal
+      if (signal?.aborted) return reject(new DOMException('aborted', 'AbortError'))
+      signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      Promise.resolve(handler(new URL(String(input), 'http://localhost'))).then(resolve, reject)
+    }),
 )
+
+const lastSignal = () => fetchMock.mock.calls[fetchMock.mock.calls.length - 1]![1]!.signal!
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -204,27 +213,17 @@ describe('予定の取得', () => {
 
   it('移動で古い要求が中断されても、失敗の表示を出さない', async () => {
     const ok = okApi()
-    handler = (url) => ok(url)
-    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/categories' || url.searchParams.get('from') !== '2026-11-29') {
-        return Promise.resolve(handler(url))
-      }
-      // 最初の期間の要求は、中断されるまで返さない
-      return new Promise<Response>((_, reject) =>
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
-      )
-    })
-    try {
-      renderApp()
-      await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
-      await screen.findByRole('table')
-      expect(screen.queryByRole('alert')).toBeNull()
-    } finally {
-      fetchMock.mockImplementation((input: RequestInfo | URL) =>
-        Promise.resolve(handler(new URL(String(input), 'http://localhost'))),
-      )
-    }
+    // 最初の期間の予定の要求は、中断されるまで返さない（中断されると fetchMock が AbortError で失敗させる）
+    handler = (url) =>
+      url.pathname === '/api/events' && url.searchParams.get('from') === '2026-11-29'
+        ? new Promise<Response>(() => {})
+        : ok(url)
+    renderApp()
+    const first = lastSignal()
+    await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
+    expect(first.aborted).toBe(true)
+    await screen.findByRole('table')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('カテゴリの取得だけ失敗しても失敗として表示する', async () => {
@@ -413,9 +412,206 @@ describe('現在時刻の線の更新', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(container.querySelectorAll('[data-testid="now-line"]')).toHaveLength(0)
 
-    // 月表示に戻すと時間軸のタイマーを止める
+    // 月表示に戻すと時間軸のタイマーを止める（残るのは定期更新のタイマーだけ）
     await fireEvent.click(screen.getByRole('button', { name: '月' }))
     await screen.findByRole('table')
+    expect(vi.getTimerCount()).toBe(1)
+  })
+})
+
+describe('画面の定期更新（F-16）', () => {
+  let visibility: DocumentVisibilityState
+  const setVisibility = (v: DocumentVisibilityState) => {
+    visibility = v
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const eventCalls = () => eventUrls().length
+  const warning = () => screen.queryByText(/最新の予定を取得できませんでした/)
+  /** 応答の処理を流し切る（setInterval を偽物にしていると waitFor の定期確認が動かないため） */
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0))
+  }
+
+  beforeEach(() => {
+    visibility = 'visible'
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('30秒ごとに表示中の期間を再取得し、追加・変更・削除を反映する', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    expect(eventCalls()).toBe(1)
+
+    handler = okApi([
+      makeEvent(2, '会議（変更）', t('2026-12-03', '10:00'), t('2026-12-03', '11:00'), 1),
+      makeEvent(7, '新しい予定', t('2026-12-10', '10:00'), t('2026-12-10', '11:00')),
+    ])
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(eventCalls()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await screen.findByText('新しい予定')
+    expect(eventUrls()[1]).toBe(eventUrls()[0])
+    expect(screen.getByText('会議（変更）')).toBeTruthy()
+    expect(screen.queryByText('出張')).toBeNull()
+    expect(screen.queryByText('読み込み中')).toBeNull()
+  })
+
+  it('再取得中は「読み込み中」を出さず、表示を変えない', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => new Promise<Response>(() => {})
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(eventCalls()).toBe(2)
+    expect(screen.queryByText('読み込み中')).toBeNull()
+    expect(screen.getByText('会議')).toBeTruthy()
+  })
+
+  it('タブが非表示の間は再取得せず、再び表示されたときに直ちに再取得する', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    setVisibility('hidden')
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(eventCalls()).toBe(1)
+    handler = okApi([])
+    setVisibility('visible')
+    await waitFor(() => expect(screen.queryByText('会議')).toBeNull())
+    expect(eventCalls()).toBe(2)
+  })
+
+  it('再取得に失敗したら予定を残したまま警告と「再試行」を出し、再試行の成功で消す', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => json({ error: 'x' }, 500)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(warning()).toBeTruthy())
+    expect(screen.getByText('会議')).toBeTruthy()
+    expect(screen.queryByText('予定を読み込めませんでした')).toBeNull()
+
+    // 再試行の途中も警告は消さず、再試行も失敗すれば警告は残る
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    handler = async () => {
+      await gate
+      return json({ error: 'x' }, 500)
+    }
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await waitFor(() => expect(eventCalls()).toBe(3))
+    expect(warning()).toBeTruthy()
+    release()
+    await flush()
+    // 再試行が終わっていれば次の再試行を出せる（進行中は重ねて出さない）
+    handler = () => new Promise<Response>(() => {})
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    expect(eventCalls()).toBe(4)
+    expect(warning()).toBeTruthy()
+  })
+
+  it('「再試行」が成功したら警告を消す', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => json({ error: 'x' }, 500)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(warning()).toBeTruthy())
+    handler = okApi()
+    await fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await waitFor(() => expect(warning()).toBeNull())
+    expect(screen.getByText('会議')).toBeTruthy()
+  })
+
+  it('次の定期更新が成功しても警告を消す', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => Promise.reject(new TypeError('network'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(warning()).toBeTruthy())
+    handler = okApi()
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(warning()).toBeNull())
+  })
+
+  it('再取得の途中で期間を移動しても警告を出さず、移動先を表示する', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    const ok = okApi()
+    handler = (url) =>
+      url.searchParams.get('from') === '2026-11-29'
+        ? new Promise<Response>(() => {})
+        : ok(url)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(eventCalls()).toBe(2)
+    const refreshSignal = lastSignal()
+    await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
+    expect(refreshSignal.aborted).toBe(true) // 再取得は AbortError で失敗する
+    expect(heading()).toBe('2027年1月')
+    await waitFor(() => expect(screen.queryByText('読み込み中')).toBeNull())
+    await flush()
+    expect(screen.getByRole('table')).toBeTruthy()
+    expect(warning()).toBeNull()
+
+    // 中断された再取得の後も、定期更新は続く
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(eventCalls()).toBe(4)
+    expect(eventUrls()[3]).toBe(eventUrls()[2])
+    expect(warning()).toBeNull()
+  })
+
+  it('期間の移動中（読み込み中）は再取得しない。移動先の取得に失敗しても警告ではなく通常の失敗表示を出す', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => new Promise<Response>(() => {})
+    await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
+    expect(screen.getByText('読み込み中')).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(eventCalls()).toBe(2)
+    cleanup()
+
+    handler = okApi()
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => json({ error: 'x' }, 500)
+    await fireEvent.click(screen.getByRole('button', { name: '次の期間' }))
+    await screen.findByText('予定を読み込めませんでした')
+    expect(warning()).toBeNull()
+  })
+
+  it('再取得の進行中は新しい再取得を重ねて出さない', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    handler = () => new Promise<Response>(() => {})
+    await vi.advanceTimersByTimeAsync(30_000)
+    setVisibility('hidden')
+    setVisibility('visible')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(eventCalls()).toBe(2)
+  })
+
+  it('再取得しても週表示のスクロール位置を戻さない', async () => {
+    renderApp()
+    await screen.findByText('会議')
+    await fireEvent.click(screen.getByRole('button', { name: '週' }))
+    await screen.findByText('会議')
+    const scroller = screen.getByTestId('time-scroller')
+    scroller.scrollTop = 100
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(eventCalls()).toBe(3))
+    expect(scroller.scrollTop).toBe(100)
+  })
+
+  it('画面を閉じたらタイマーとタブの監視を止め、進行中の再取得を中断する', async () => {
+    const { unmount } = renderApp()
+    await screen.findByText('会議')
+    handler = () => new Promise<Response>(() => {})
+    await vi.advanceTimersByTimeAsync(30_000)
+    const refreshSignal = lastSignal()
+    unmount()
+    expect(refreshSignal.aborted).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
+    setVisibility('visible')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(eventCalls()).toBe(2)
   })
 })
