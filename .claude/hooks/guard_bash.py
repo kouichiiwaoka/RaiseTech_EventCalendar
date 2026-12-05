@@ -59,6 +59,8 @@ READERS = {
     "diff", "cmp", "sort", "uniq", "wc", "cut", "tr", "jq", "nl", "tac", "rev", "column", "pbcopy",
     "curl", "scp", "rsync", "zip", "tar", "gzip", "openssl", "env",
 }
+# 直接実行を検査して通す scripts/ のスクリプト（追加したら settings.json の allow にも加える）
+PROJECT_SCRIPTS = {"break-and-test.sh", "update-issue.sh"}
 GLOB_OR_EXPANSION = re.compile(r"[$*?\[{~\\]")
 
 
@@ -301,8 +303,10 @@ class Checker:
                 body = read_script(scripts[0]) if scripts else None
                 if body is not None:
                     self.inspect_file(lambda c: c.check_command(body, depth + 1))  # 既存のスクリプトファイルは中身も検査する
-                # スクリプトの実行は、確認なしで通す例外を設けず常に確認にする（scripts/ はまだ無いため）
+                # シェル経由のスクリプト実行は常に確認にする。scripts/ の許可済みスクリプトは直接実行する（下の check_project_script）
                 self.ask("シェルへの標準入力・スクリプト実行は内容を検査できないため確認が必要")
+            return
+        if self.check_project_script(first, args, depth):
             return
         if cmd == "eval":
             self.check_command(" ".join(args), depth + 1)
@@ -458,6 +462,33 @@ class Checker:
             self.ask("aws configure set による認証設定の変更は確認が必要")
         elif service == "s3" and op in {"cp", "mv", "rm", "sync", "mb", "rb"} or AWS_MUTATING.match(op):
             self.ask(f"aws {service} {op} は AWS のリソースを直接変更するため確認が必要（変更は Terraform で行う）")
+
+    def check_project_script(self, first, args, depth):
+        """プロジェクトの scripts/ のスクリプトを直接実行する場合の検査。対象でなければ False を返す。
+
+        - 本文を検査し、禁止操作を含めば拒否する（ask は増やさない。許可は settings.json の allow で行う）。
+        - break-and-test.sh は `--` の後をテストのコマンドとして実行するため、その部分を通常のコマンドとして検査する。
+        - scripts/ 内でも PROJECT_SCRIPTS に無いものは確認にする。
+        """
+        project = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        path = os.path.realpath(first)
+        if os.path.dirname(path) != os.path.join(project, "scripts"):
+            return False
+        name = os.path.basename(path)
+        if name not in PROJECT_SCRIPTS:
+            self.ask(f"scripts/{name} は検査対象に登録されていないため確認が必要")
+            return True
+        body = read_script(path)
+        if body is None:
+            self.ask(f"scripts/{name} を読めないため確認が必要")
+            return True
+        self.inspect_file(lambda c: c.check_command(body, depth + 1))
+        if name == "break-and-test.sh":
+            if "--" not in args or args.index("--") + 1 >= len(args):
+                self.ask("break-and-test.sh のテストのコマンド（-- の後）が無いため確認が必要")
+            else:
+                self.check_tokens(args[args.index("--") + 1 :], depth + 1)
+        return True
 
     def check_trash(self, args):
         """macOS 標準の trash（ゴミ箱へ移動）だけを、こうくんの確認つきで許可する。"""
