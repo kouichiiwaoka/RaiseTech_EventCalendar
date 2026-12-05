@@ -134,8 +134,30 @@ func TestOccurrenceEdit(t *testing.T) {
 		t.Fatalf("回の編集 = %d", code)
 	}
 	if str(moved.OriginalStart) != "9002-01-02T09:00:00+09:00" || moved.Start != "9002-01-03T15:00:00+09:00" ||
-		str(moved.Description) != "メモ" || moved.Repeat == nil {
+		str(moved.Description) != "メモ" || moved.Repeat == nil || !moved.Modified {
 		t.Fatalf("回の編集の応答 = %+v", moved)
+	}
+	// 一覧でも、変更した回だけ modified が true。予定の取得では false
+	var list []eventJSON
+	c.do("GET", "/api/events?from=9002-01-01&to=9002-01-03", "", &list)
+	modified := 0
+	for _, x := range list {
+		if x.ID != e.ID {
+			continue
+		}
+		if x.Modified != (x.Title == "朝会（移動）") {
+			t.Fatalf("一覧の modified = %+v", x)
+		}
+		if x.Modified {
+			modified++
+		}
+	}
+	if modified != 1 {
+		t.Fatalf("一覧の変更済みの回 = %d件, want 1", modified)
+	}
+	var parent eventJSON
+	if c.do("GET", "/api/events/"+strconv.FormatUint(e.ID, 10), "", &parent); parent.Modified {
+		t.Fatalf("取得の modified = %+v", parent)
 	}
 	assertList(t, listRange(t, c, "9002-01-01", "9002-01-03", e.ID),
 		"9002-01-01T09:00:00+09:00|9002-01-01T09:00:00+09:00|朝会",
@@ -272,7 +294,8 @@ func TestDeleteTrashRestore(t *testing.T) {
 	trash := trashOf(t, c, single.ID, series.ID)
 	if len(trash) != 3 || trash[0].ID != single.ID || trash[0].OriginalStart != nil ||
 		trash[1].Title != "変更した回" || trash[1].Start != "9003-01-02T12:00:00+09:00" ||
-		trash[2].Title != "毎日" || str(trash[2].OriginalStart) != "9003-01-03T08:00:00+09:00" || trash[2].Start != "9003-01-03T08:00:00+09:00" {
+		trash[2].Title != "毎日" || str(trash[2].OriginalStart) != "9003-01-03T08:00:00+09:00" || trash[2].Start != "9003-01-03T08:00:00+09:00" ||
+		trash[0].Modified || !trash[1].Modified || trash[2].Modified {
 		t.Fatalf("ゴミ箱 = %+v", trash)
 	}
 	// 完全に削除される日は、DBで求めた「削除日時＋30日」の日付と一致する
@@ -287,7 +310,7 @@ func TestDeleteTrashRestore(t *testing.T) {
 
 	// 回の復元：変更なしの回は元の日時、変更した回は変更後の内容で戻る
 	var restored eventJSON
-	if code := c.do("POST", occPath(series.ID, "/restore", "9003-01-03T08:00:00+09:00"), "", &restored); code != 200 || restored.Start != "9003-01-03T08:00:00+09:00" {
+	if code := c.do("POST", occPath(series.ID, "/restore", "9003-01-03T08:00:00+09:00"), "", &restored); code != 200 || restored.Start != "9003-01-03T08:00:00+09:00" || restored.Modified {
 		t.Fatalf("回の復元 = %d %+v", code, restored)
 	}
 	c.do("POST", occPath(series.ID, "/restore", "9003-01-02T08:00:00+09:00"), "", nil)

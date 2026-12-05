@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { CalendarEvent } from '@/lib/api'
 import { isSameDate, monthGridDates, weekdayLabel, type CalendarDate } from '@/lib/date'
+import { eventButtonLabel } from '@/lib/eventDetail'
 import { monthCell, type EventSpan } from '@/lib/eventLayout'
 
 const props = defineProps<{
@@ -11,7 +12,7 @@ const props = defineProps<{
   spans: EventSpan[]
   colorOf: (ev: CalendarEvent) => string
 }>()
-const emit = defineEmits<{ openDay: [date: CalendarDate] }>()
+const emit = defineEmits<{ openDay: [date: CalendarDate]; openEvent: [event: CalendarEvent] }>()
 
 const weeks = computed(() =>
   monthGridDates(props.year, props.month).map((week) =>
@@ -61,14 +62,21 @@ function dateKey(d: CalendarDate) {
                   : { '--mark': colorOf(item.span.event) }
               "
             >
-              <template v-if="item.kind === 'band'">
-                {{ item.continued ? '（続き）' : '' }}{{ item.span.event.title }}
-              </template>
-              <template v-else>
-                <span class="mark" aria-hidden="true"></span>
-                <span class="time">{{ item.time }}</span>
-                {{ item.span.event.title }}
-              </template>
+              <button
+                type="button"
+                class="event"
+                :aria-label="eventButtonLabel(item.span.event)"
+                @click="emit('openEvent', item.span.event)"
+              >
+                <template v-if="item.kind === 'band'">
+                  {{ item.continued ? '（続き）' : '' }}{{ item.span.event.title }}
+                </template>
+                <template v-else>
+                  <span class="mark" aria-hidden="true"></span>
+                  <span class="time">{{ item.time }}</span>
+                  {{ item.span.event.title }}
+                </template>
+              </button>
             </li>
           </ul>
           <button
@@ -136,17 +144,34 @@ td.outside {
 }
 .events li {
   margin-bottom: 2px;
-  padding: 0 4px;
-  overflow: hidden;
-  font-size: 0.8rem;
-  line-height: 1.4;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   color: #212121;
 }
 .events li.band {
   border-radius: 3px;
   color: #fff;
+}
+.event {
+  display: block;
+  width: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.events li.timed .event:hover {
+  background: #eee;
+}
+.events li.band .event:hover {
+  background: rgb(255 255 255 / 15%);
 }
 .mark {
   display: inline-block;

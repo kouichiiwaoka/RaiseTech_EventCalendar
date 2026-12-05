@@ -45,6 +45,8 @@ type eventJSON struct {
 	End           string      `json:"end"`
 	CategoryID    *uint64     `json:"categoryId"`
 	Repeat        *repeatJSON `json:"repeat"`
+	// Modified は「この予定のみ」で内容を変更した回なら true（画面設計書 第5章「この回のみ変更済み」）
+	Modified bool `json:"modified"`
 }
 
 type trashJSON struct {
@@ -187,7 +189,7 @@ func toExceptionJSON(e db.Event, x db.EventException) eventJSON {
 		ID: e.ID, OriginalStart: formatOccurrence(e, x.OriginalStartAt),
 		Title: x.Title.String, Description: nullStr(x.Description), AllDay: allDay,
 		Start: event.Format(allDay, x.StartAt.Time), End: event.Format(allDay, x.EndAt.Time),
-		CategoryID: nullCat(x.CategoryID), Repeat: toRepeatJSON(repeatOf(e)),
+		CategoryID: nullCat(x.CategoryID), Repeat: toRepeatJSON(repeatOf(e)), Modified: true,
 	}
 }
 

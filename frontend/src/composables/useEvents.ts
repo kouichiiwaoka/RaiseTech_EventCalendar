@@ -20,6 +20,8 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
   const status = ref<LoadStatus>('loading')
   /** 再取得に失敗し、表示が最新でない可能性がある */
   const refreshError = ref(false)
+  /** 取得に成功して一覧を置き換えた回数。予定詳細が、開いている予定の更新・削除を確かめる契機に使う */
+  const fetchCount = ref(0)
 
   let latest = 0
   let controller: AbortController | null = null
@@ -39,6 +41,7 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
       if (id !== latest) return 'stale'
       events.value = evs
       categories.value = cats
+      fetchCount.value++
       return 'ok'
     } catch {
       // 新しい要求に中断された場合は失敗として扱わない
@@ -88,5 +91,5 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
     controller?.abort()
   })
 
-  return { events, categories, status, refreshError, reload: load, refresh }
+  return { events, categories, status, refreshError, fetchCount, reload: load, refresh }
 }
