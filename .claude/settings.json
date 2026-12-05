@@ -80,6 +80,8 @@
       "Bash(gh issue list:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr list:*)",
+      "Bash(scripts/break-and-test.sh:*)",
+      "Bash(scripts/update-issue.sh:*)",
       "Bash(terraform apply:*)",
       "Bash(terraform destroy:*)",
       "Bash(git push:*)"
