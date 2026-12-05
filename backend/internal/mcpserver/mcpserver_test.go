@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -203,20 +206,12 @@ func TestWriteTools(t *testing.T) {
 		t.Errorf("update all: %+v", got)
 	}
 
-	// 終日の回の削除：日付の occurrence。取得してから削除し、タイトルと回を返す。
+	// 全体の削除：取得してから削除し、親のタイトルと初回の日時を返す。
 	api.reqs = nil
-	text, isErr := call(t, cs, "delete_event", map[string]any{"id": 3, "occurrence": "2026-12-07"})
-	if isErr || !strings.Contains(text, `"title":"定例"`) || !strings.Contains(text, `"occurrence":"2026-12-07"`) {
-		t.Errorf("delete: %s", text)
-	}
-	if len(api.reqs) != 2 || api.reqs[0].Method != "GET" || api.reqs[1].Method != "DELETE" || api.reqs[1].Occurrence != "2026-12-07" {
-		t.Errorf("delete reqs: %+v", api.reqs)
-	}
-
-	// 全体の削除：初回の日時を返す。
-	api.reqs = nil
-	text, _ = call(t, cs, "delete_event", map[string]any{"id": 3})
-	if !strings.Contains(text, `"start":"2026-12-07T09:00:00+09:00"`) || api.reqs[1].Query != "" {
+	text, _ := call(t, cs, "delete_event", map[string]any{"id": 3})
+	if !strings.Contains(text, `"title":"定例"`) || !strings.Contains(text, `"start":"2026-12-07T09:00:00+09:00"`) ||
+		!strings.Contains(text, `"end":"2026-12-07T09:30:00+09:00"`) || len(api.reqs) != 2 ||
+		api.reqs[0].Method != "GET" || api.reqs[1].Method != "DELETE" || api.reqs[1].Query != "" {
 		t.Errorf("delete all: %s %+v", text, api.reqs)
 	}
 
@@ -276,12 +271,66 @@ func TestErrors(t *testing.T) {
 	}
 }
 
-func TestDeleteFailsAfterGet(t *testing.T) {
+// trashBody はゴミ箱の応答。予定全体の削除（originalStart が null）と、他の予定の同じ回、変更済みの回を含む。
+const trashBody = `[
+{"id":3,"originalStart":null,"title":"親（全体の削除）","allDay":false,"start":"2026-12-07T09:00:00+09:00","end":"2026-12-07T09:30:00+09:00","deletedAt":"x","purgeOn":"y"},
+{"id":4,"originalStart":"2026-12-07T10:00:00+09:00","title":"別の予定","allDay":false,"start":"2026-12-07T10:00:00+09:00","end":"2026-12-07T10:30:00+09:00","deletedAt":"x","purgeOn":"y"},
+{"id":3,"originalStart":"2026-12-07T10:00:00+09:00","title":"変更後","allDay":true,"start":"2026-12-08","end":"2026-12-08","deletedAt":"x","purgeOn":"y"},
+{"id":5,"originalStart":"2026-12-09","title":"終日の回","allDay":true,"start":"2026-12-09","end":"2026-12-09","deletedAt":"x","purgeOn":"y"}
+]`
+
+func TestDeleteOccurrence(t *testing.T) {
+	var trashOK atomic.Bool
+	trashOK.Store(true)
 	api := &fakeAPI{handle: func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" {
-			w.Write([]byte(`{"id":3,"title":"定例","allDay":true,"start":"2026-12-07","end":"2026-12-07"}`))
-			return
+		switch {
+		case r.Method == "DELETE":
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/api/trash" && trashOK.Load():
+			w.Write([]byte(trashBody))
+		case r.URL.Path == "/api/trash":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.Write([]byte(`{"id":3,"title":"親","allDay":false,"start":"2026-12-07T09:00:00+09:00","end":"2026-12-07T09:30:00+09:00"}`))
 		}
+	}}
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	cs := connect(t, srv.URL)
+
+	// 変更済みの回：表記が違っても（Z）同じ時刻の回を見つけ、変更後のタイトル・終日・日時を返す。事前の取得はしない。
+	text, isErr := call(t, cs, "delete_event", map[string]any{"id": 3, "occurrence": "2026-12-07T01:00:00Z"})
+	if isErr || !strings.Contains(text, `"title":"変更後"`) || !strings.Contains(text, `"allDay":true`) ||
+		!strings.Contains(text, `"start":"2026-12-08"`) || !strings.Contains(text, `"end":"2026-12-08"`) ||
+		!strings.Contains(text, `"occurrence":"2026-12-07T01:00:00Z"`) || !strings.Contains(text, `"movedToTrash":true`) {
+		t.Errorf("delete changed: %s", text)
+	}
+	if len(api.reqs) != 2 || api.reqs[0].Method != "DELETE" || api.reqs[0].Occurrence != "2026-12-07T01:00:00Z" ||
+		api.reqs[1].Method != "GET" || api.reqs[1].Path != "/api/trash" {
+		t.Errorf("delete changed reqs: %+v", api.reqs)
+	}
+
+	// 終日の回：日付の occurrence で見つかる。
+	text, _ = call(t, cs, "delete_event", map[string]any{"id": 5, "occurrence": "2026-12-09"})
+	if !strings.Contains(text, `"title":"終日の回"`) || !strings.Contains(text, `"start":"2026-12-09"`) {
+		t.Errorf("delete all-day: %s", text)
+	}
+
+	// ゴミ箱に見つからない・取得に失敗した：削除は成功として、タイトルを取れなかった旨を返す。
+	for name, args := range map[string]map[string]any{
+		"not found": {"id": 3, "occurrence": "2026-12-14T10:00:00+09:00"},
+		"trash 500": {"id": 3, "occurrence": "2026-12-07T10:00:00+09:00"},
+	} {
+		trashOK.Store(name == "not found")
+		text, isErr := call(t, cs, "delete_event", args)
+		if isErr || !strings.Contains(text, `"movedToTrash":true`) || !strings.Contains(text, "list_deleted_events") || strings.Contains(text, `"title"`) {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}
+
+func TestDeleteOccurrenceNotFound(t *testing.T) {
+	api := &fakeAPI{handle: func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte(`{"error":{"code":"not_found"}}`))
 	}}
@@ -291,6 +340,10 @@ func TestDeleteFailsAfterGet(t *testing.T) {
 	text, isErr := call(t, cs, "delete_event", map[string]any{"id": 3, "occurrence": "2026-12-09"})
 	if !isErr || strings.Contains(text, "movedToTrash") || !strings.Contains(text, "[対象が存在しない]") {
 		t.Errorf("delete: %s", text)
+	}
+	// 404の後にゴミ箱を取得しない。
+	if len(api.reqs) != 1 || api.reqs[0].Method != "DELETE" {
+		t.Errorf("reqs: %+v", api.reqs)
 	}
 }
 
@@ -317,6 +370,78 @@ func TestUnreachableAndUnknown(t *testing.T) {
 	text, isErr := call(t, cs, "create_event", map[string]any{"title": "a", "start": "2026-12-03", "end": "2026-12-03", "allDay": true})
 	if !isErr || !strings.Contains(text, "[結果が不明]") {
 		t.Errorf("create: %s", text)
+	}
+	// 同じ切断でも参照系は「応答が得られない」。
+	text, isErr = call(t, cs, "list_categories", map[string]any{})
+	if !isErr || !strings.Contains(text, "[応答が得られない]") || strings.Contains(text, "[接続できない]") {
+		t.Errorf("list cut: %s", text)
+	}
+}
+
+// connectClient は c の設定を変えてから接続する（タイムアウトのテスト用）。
+func connectClient(t *testing.T, baseURL string, edit func(c *Client)) *mcp.ClientSession {
+	t.Helper()
+	c, err := NewClient(baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(c)
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := New(c).Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func TestTimeouts(t *testing.T) {
+	// 接続後に応答しないまま時間切れ：参照系は「応答が得られない」、変更系は「結果が不明」。
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer slow.Close()
+	defer close(release)
+	cs := connectClient(t, slow.URL, func(c *Client) { c.http.Timeout = 100 * time.Millisecond })
+	if text, isErr := call(t, cs, "get_event", map[string]any{"id": 1}); !isErr || !strings.Contains(text, "[応答が得られない]") {
+		t.Errorf("get timeout: %s", text)
+	}
+	if text, isErr := call(t, cs, "restore_event", map[string]any{"id": 1}); !isErr || !strings.Contains(text, "[結果が不明]") {
+		t.Errorf("restore timeout: %s", text)
+	}
+
+	// ヘッダーを返した後、本文の途中で切断：参照系は「応答が得られない」。
+	partial := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("[{"))
+		w.(http.Flusher).Flush()
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		conn.Close()
+	}))
+	defer partial.Close()
+	cs = connect(t, partial.URL)
+	if text, isErr := call(t, cs, "list_categories", map[string]any{}); !isErr || !strings.Contains(text, "[応答が得られない]") {
+		t.Errorf("partial: %s", text)
+	}
+
+	// 接続を確立する前に時間切れ：参照系・変更系とも「接続できない」。
+	cs = connectClient(t, "http://127.0.0.1:1", func(c *Client) {
+		c.http.Timeout = 100 * time.Millisecond
+		c.http.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+	})
+	for tool, args := range map[string]map[string]any{"get_event": {"id": 1}, "restore_event": {"id": 1}} {
+		if text, isErr := call(t, cs, tool, args); !isErr || !strings.Contains(text, "[接続できない]") {
+			t.Errorf("%s dial timeout: %s", tool, text)
+		}
 	}
 }
 

@@ -215,12 +215,12 @@ claude mcp list            # eventcal が Connected になる
 | `list_categories` | `GET /api/categories` |
 | `create_event` | `POST /api/events` |
 | `update_event` | `PUT /api/events/{id}`（`occurrence` 指定時は「この予定のみ」） |
-| `delete_event` | `GET /api/events/{id}` で取得してから `DELETE /api/events/{id}`。取得に失敗した場合は削除しない |
+| `delete_event` | 予定全体は `GET /api/events/{id}` で取得してから `DELETE /api/events/{id}`（取得に失敗した場合は削除しない）し、タイトルと日時（繰り返し予定は初回）を返す。`occurrence` を指定した場合は `DELETE` の後に `GET /api/trash` から削除した回を探し、その回のタイトルと日時（変更済みなら変更後）を `start`・`end` に、元の回の日時（`restore_event` に渡す値）を `occurrence` に返す。ゴミ箱から取得できなくても削除は成功として扱う |
 | `list_deleted_events` | `GET /api/trash` |
 | `restore_event` | `POST /api/events/{id}/restore` |
 
 - 応答はAPIのJSONをそのまま返します。`update_event` は全項目が必須です（APIの編集と同じく全項目を置き換えるため）。
-- エラーは、先頭の `[入力の誤り]`（400。`fields` の理由を含む）、`[対象が存在しない]`（404。`occurrence` の形式違いを含む）、`[要求が受け付けられなかった]`（その他の4xx）、`[接続できない]`、`[結果が不明]`（変更ツールで送信後に応答が無い。参照ツールで反映を確認する）、`[サーバーのエラー]`（5xx。本文は転送しない）で区別します。
+- エラーは、先頭の `[入力の誤り]`（400。`fields` の理由を含む）、`[対象が存在しない]`（404。`occurrence` の形式違いを含む）、`[要求が受け付けられなかった]`（その他の4xx）、`[接続できない]`（接続を確立する前の失敗）、`[応答が得られない]`（参照ツールで接続後にタイムアウト・切断）、`[結果が不明]`（変更ツールで送信後に応答が無い。参照ツールで反映を確認する）、`[サーバーのエラー]`（5xx。本文は転送しない）で区別します。
 - ログは標準エラーに、起動時の接続先だけを出します。
 
 ## 開発で使うコマンド

@@ -9,10 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +26,7 @@ const (
 	KindNotFound     = "対象が存在しない"
 	KindRejected     = "要求が受け付けられなかった"
 	KindUnreachable  = "接続できない"
+	KindNoResponse   = "応答が得られない"
 	KindUnknown      = "結果が不明"
 	KindServer       = "サーバーのエラー"
 )
@@ -115,14 +117,21 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// 接続を確立できたかを記録し、接続前の失敗（接続拒否・接続前のタイムアウト）と、接続後の失敗を区別する。
+	// 使い回した接続が切れていると Transport が再試行するため、試行のたびに記録を戻す。
+	var connected atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GetConn: func(string) { connected.Store(false) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}))
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, transportError(method, c.BaseURL(), err)
+		return nil, transportError(method, c.BaseURL(), connected.Load())
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 10<<20))
 	if err != nil {
-		return nil, transportError(method, c.BaseURL(), err)
+		return nil, transportError(method, c.BaseURL(), true)
 	}
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		return data, nil
@@ -131,14 +140,17 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 }
 
 // transportError は応答を受け取れなかった場合の分類。
-// 変更系で接続確立後に失敗した場合は、APIに届いて反映された可能性があるため「結果が不明」とする。
-func transportError(method, base string, err error) error {
-	var op *net.OpError
-	dialFailed := errors.As(err, &op) && op.Op == "dial"
-	if method == http.MethodGet || dialFailed {
+// 接続前の失敗は「接続できない」。接続後の失敗（タイムアウト・切断・呼び出しの取り消し）は、
+// 参照系は「応答が得られない」、変更系はAPIに届いて反映された可能性があるため「結果が不明」とする。
+func transportError(method, base string, connected bool) error {
+	switch {
+	case !connected:
 		return &APIError{Kind: KindUnreachable, Message: fmt.Sprintf("バックエンド（%s）に接続できません。起動しているか、接続先の設定を確認してください", base)}
+	case method == http.MethodGet:
+		return &APIError{Kind: KindNoResponse, Message: fmt.Sprintf("バックエンド（%s）に接続しましたが、応答を受け取れませんでした（タイムアウトまたは切断）。バックエンドの状態を確認してから再実行してください", base)}
+	default:
+		return &APIError{Kind: KindUnknown, Message: "送信後に応答を受け取れませんでした。変更が反映された可能性があるため、再実行の前に参照ツールで確認してください"}
 	}
-	return &APIError{Kind: KindUnknown, Message: "送信後に応答を受け取れませんでした。変更が反映された可能性があるため、再実行の前に参照ツールで確認してください"}
 }
 
 func statusError(status int, data []byte) error {
