@@ -13,12 +13,26 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/db"
 	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/dbconn"
 )
 
 // testTx はテスト用のDBでトランザクションを開始する。テストの終了時にロールバックするため、データは残らない。
 // EVENTCAL_TEST_DB_NAME が無い場合はスキップする。マイグレーションは適用済みであること。
 func testTx(t *testing.T) *sql.Tx {
+	t.Helper()
+	conn := testDB(t)
+	tx, err := conn.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
+	return tx
+}
+
+// testDB はテスト用のDBへの接続を返す。EVENTCAL_TEST_DB_NAME が無い場合はスキップする。
+// 接続はテストの終了時に閉じる。
+func testDB(t *testing.T) *sql.DB {
 	t.Helper()
 	name := os.Getenv("EVENTCAL_TEST_DB_NAME")
 	if name == "" {
@@ -39,15 +53,8 @@ func testTx(t *testing.T) *sql.Tx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx, err := conn.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = tx.Rollback()
-		_ = conn.Close()
-	})
-	return tx
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
 }
 
 type testClient struct {
@@ -55,9 +62,9 @@ type testClient struct {
 	mux *http.ServeMux
 }
 
-func newClient(t *testing.T, tx *sql.Tx) *testClient {
+func newClient(t *testing.T, conn db.DBTX) *testClient {
 	mux := http.NewServeMux()
-	New(tx).Register(mux)
+	New(conn).Register(mux)
 	return &testClient{t: t, mux: mux}
 }
 

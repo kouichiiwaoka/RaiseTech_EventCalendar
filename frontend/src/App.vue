@@ -23,7 +23,7 @@ const query = computed(() => ({
   from: toIsoDate(range.value.start),
   to: toIsoDate(range.value.end),
 }))
-const { events, categories, status, refreshError, fetchCount, reload, refresh } = useEvents(query)
+const { events, categories, status, refreshError, fetchCount, reload, retry } = useEvents(query)
 const detail = useEventDetail(events, fetchCount)
 
 const spans = computed(() => events.value.map(eventSpan))
@@ -70,7 +70,7 @@ async function closeEvent() {
       />
       <div v-if="status === 'ready' && refreshError" class="refresh-error" role="status">
         <span>⚠ 最新の予定を取得できませんでした。表示が最新でない可能性があります。</span>
-        <button type="button" @click="refresh">再試行</button>
+        <button type="button" @click="retry">再試行</button>
       </div>
       <main class="body">
         <p v-if="status === 'loading'" class="message" role="status">読み込み中</p>

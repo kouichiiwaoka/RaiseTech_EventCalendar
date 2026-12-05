@@ -25,7 +25,9 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
 
   let latest = 0
   let controller: AbortController | null = null
-  let refreshing = false
+  /** 進行中の再取得の番号。0 なら進行中の再取得は無い */
+  let refreshing = 0
+  let refreshSeq = 0
 
   /** 取得して反映する。表示の状態（読み込み中など）は変えない */
   async function fetchPeriod(): Promise<FetchResult> {
@@ -59,20 +61,30 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
     status.value = result === 'ok' ? 'ready' : 'error'
   }
 
-  /**
-   * 表示を変えずに再取得する（定期更新・タブ再表示・再試行）。
-   * 予定を表示しているときだけ行い、再取得の進行中は重ねて出さない。
-   */
-  async function refresh() {
-    if (status.value !== 'ready' || refreshing) return
-    refreshing = true
+  /** 表示を変えずに再取得する。予定を表示しているときだけ行う */
+  async function runRefresh() {
+    if (status.value !== 'ready') return
+    const seq = ++refreshSeq
+    refreshing = seq
     try {
       const result = await fetchPeriod()
       if (result === 'ok') refreshError.value = false
       else if (result === 'failed') refreshError.value = true
     } finally {
-      refreshing = false
+      // 後から割り込んだ再取得が進行中なら、その終了まで進行中のままにする
+      if (refreshing === seq) refreshing = 0
     }
+  }
+
+  /** 定期更新・タブ再表示。再取得の進行中は重ねて出さない */
+  async function refresh() {
+    if (refreshing) return
+    await runRefresh()
+  }
+
+  /** 「再試行」。進行中の再取得があれば中断して直ちに取り直す（画面設計書 第3章） */
+  async function retry() {
+    await runRefresh()
   }
 
   // 同じ期間のまま基準日だけ変わった場合は取り直さない
@@ -91,5 +103,5 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
     controller?.abort()
   })
 
-  return { events, categories, status, refreshError, fetchCount, reload: load, refresh }
+  return { events, categories, status, refreshError, fetchCount, reload: load, retry }
 }

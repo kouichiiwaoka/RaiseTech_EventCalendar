@@ -86,17 +86,21 @@ func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, errs)
 		return
 	}
-	err := s.q.UpdateCategory(r.Context(), db.UpdateCategoryParams{Name: in.Name, NameKey: in.NameKey, Color: in.Color, ID: id})
+	// 更新と取得を1つのトランザクションで行い、間に入った別の更新・削除の結果を返さない
+	var c db.GetCategoryRow
+	err := s.inTx(r.Context(), func(q *db.Queries) error {
+		if err := q.UpdateCategory(r.Context(), db.UpdateCategoryParams{Name: in.Name, NameKey: in.NameKey, Color: in.Color, ID: id}); err != nil {
+			return err
+		}
+		// 値が変わらないと更新件数が0になるため、件数ではなく取得して存在を確かめる
+		var err error
+		c, err = q.GetCategory(r.Context(), id)
+		return err
+	})
 	if isDuplicate(err) {
 		writeDuplicateName(w)
 		return
 	}
-	if err != nil {
-		writeInternalError(w, r, err)
-		return
-	}
-	// 値が変わらないと更新件数が0になるため、件数ではなく取得して存在を確かめる
-	c, err := s.q.GetCategory(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeNotFound(w)
 		return

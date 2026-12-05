@@ -3,6 +3,7 @@ package category
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -42,7 +43,7 @@ func Prepare(name, color string) (Input, map[string]string) {
 
 	errs := map[string]string{}
 	switch n := utf8.RuneCountInString(in.Name); {
-	case n == 0:
+	case n == 0 || invisible(in.Name):
 		errs["name"] = MsgNameRequired
 	case n > MaxNameLength:
 		errs["name"] = MsgNameTooLong
@@ -57,6 +58,17 @@ func Prepare(name, color string) (Input, map[string]string) {
 		return Input{}, errs
 	}
 	return in, nil
+}
+
+// invisible は、空白とゼロ幅スペースなどの書式文字（Unicode の Cf）だけでできていれば true を返す。
+// これらは TrimSpace で除かれず、見た目が空の名前になるため空欄と同じに扱う。
+func invisible(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
 }
 
 // NameKey は同名判定用の値を返す。NFKCで全角・半角をそろえ、大文字を小文字にする。
