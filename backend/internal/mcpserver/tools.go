@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/event"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -138,33 +139,27 @@ func New(c *Client) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_event",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true), IdempotentHint: true},
-		Description: "予定をゴミ箱へ移す（30日以内なら restore_event で戻せる）。occurrence を指定すると「この予定のみ」、省略すると予定全体（繰り返しは「すべての予定」）を削除する。ゴミ箱へ移した予定のタイトルと日時を返す。"},
+		Description: "予定をゴミ箱へ移す（30日以内なら restore_event で戻せる）。occurrence を指定すると「この予定のみ」、省略すると予定全体（繰り返しは「すべての予定」）を削除する。" +
+			"ゴミ箱へ移した予定のタイトルと日時（start・end）を返す。繰り返し予定全体では初回の日時、「この予定のみ」では削除した回の日時（変更済みの回は変更後の内容）を返し、" +
+			"occurrence には元の回の日時（restore_event に渡す値）を返す。"},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in occurrenceInput) (*mcp.CallToolResult, any, error) {
+			if in.Occurrence != "" {
+				return deleteOccurrence(ctx, c, in)
+			}
 			// 返すタイトルを得るため先に取得する。取得に失敗したら削除しない。
-			// 回が存在するか・削除済みでないかは DELETE の404で判定する。
 			data, err := c.do(ctx, http.MethodGet, eventPath(in.ID, ""), nil, nil)
 			if err != nil {
 				return respond(nil, err)
 			}
-			var ev struct {
-				Title  string `json:"title"`
-				AllDay bool   `json:"allDay"`
-				Start  string `json:"start"`
-				End    string `json:"end"`
-			}
+			var ev deletedEvent
 			if err := json.Unmarshal(data, &ev); err != nil {
 				return respond(nil, &APIError{Kind: KindServer, Message: "予定の応答を読めません"})
 			}
-			if _, err := c.do(ctx, http.MethodDelete, eventPath(in.ID, ""), occurrenceQuery(in.Occurrence), nil); err != nil {
+			if _, err := c.do(ctx, http.MethodDelete, eventPath(in.ID, ""), nil, nil); err != nil {
 				return respond(nil, err)
 			}
-			out := map[string]any{"id": in.ID, "title": ev.Title, "allDay": ev.AllDay, "movedToTrash": true}
-			if in.Occurrence != "" {
-				out["occurrence"] = in.Occurrence // 「この予定のみ」は削除した回の日時
-			} else {
-				out["start"], out["end"] = ev.Start, ev.End // 繰り返し予定は初回の日時
-			}
-			b, _ := json.Marshal(out)
+			b, _ := json.Marshal(map[string]any{"id": in.ID, "title": ev.Title, "allDay": ev.AllDay,
+				"start": ev.Start, "end": ev.End, "movedToTrash": true}) // 繰り返し予定は初回の日時
 			return respond(b, nil)
 		})
 
@@ -194,4 +189,59 @@ func respond(data []byte, err error) (*mcp.CallToolResult, any, error) {
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: ae.Error()}}}, nil, nil
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil, nil
+}
+
+// deletedEvent は削除した予定・回について返す項目。
+type deletedEvent struct {
+	ID            uint64  `json:"id"`
+	OriginalStart *string `json:"originalStart"`
+	Title         string  `json:"title"`
+	AllDay        bool    `json:"allDay"`
+	Start         string  `json:"start"`
+	End           string  `json:"end"`
+}
+
+// deleteOccurrence は「この予定のみ」を削除し、ゴミ箱から削除した回の内容（変更済みなら変更後）を返す。
+// 回が存在するか・削除済みでないかは DELETE の404で判定する。
+func deleteOccurrence(ctx context.Context, c *Client, in occurrenceInput) (*mcp.CallToolResult, any, error) {
+	if _, err := c.do(ctx, http.MethodDelete, eventPath(in.ID, ""), occurrenceQuery(in.Occurrence), nil); err != nil {
+		return respond(nil, err)
+	}
+	out := map[string]any{"id": in.ID, "occurrence": in.Occurrence, "movedToTrash": true}
+	if ev, ok := findTrashedOccurrence(ctx, c, in.ID, in.Occurrence); ok {
+		out["title"], out["allDay"], out["start"], out["end"] = ev.Title, ev.AllDay, ev.Start, ev.End
+	} else {
+		// 削除は完了しているため、エラーにせず再実行も促さない。
+		out["note"] = "削除は完了しました。削除した回のタイトルと日時は取得できなかったため、list_deleted_events で確認してください"
+	}
+	b, _ := json.Marshal(out)
+	return respond(b, nil)
+}
+
+// findTrashedOccurrence はゴミ箱から、予定IDと元の回の日時が一致する回を探す。
+// 予定全体の削除（originalStart が無い）は除く。日時は表記（Z と +09:00 など）によらず時刻で比べる。
+// ゴミ箱を取得・解析できない場合（件数が読み取りの上限を超えた場合を含む）や、見つからない場合は ok が false。
+func findTrashedOccurrence(ctx context.Context, c *Client, id uint64, occurrence string) (deletedEvent, bool) {
+	want, ok := event.ParseOccurrence(occurrence)
+	if !ok {
+		return deletedEvent{}, false
+	}
+	data, err := c.do(ctx, http.MethodGet, "/api/trash", nil, nil)
+	if err != nil {
+		return deletedEvent{}, false
+	}
+	var items []deletedEvent
+	if err := json.Unmarshal(data, &items); err != nil {
+		return deletedEvent{}, false
+	}
+	// 削除日時の新しい順に並ぶため、最初に一致したものを使う。
+	for _, it := range items {
+		if it.ID != id || it.OriginalStart == nil {
+			continue
+		}
+		if got, ok := event.ParseOccurrence(*it.OriginalStart); ok && got.Equal(want) {
+			return it, true
+		}
+	}
+	return deletedEvent{}, false
 }
