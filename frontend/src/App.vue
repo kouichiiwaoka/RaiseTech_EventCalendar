@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import CalendarHeader from '@/components/CalendarHeader.vue'
 import EventDetail from '@/components/EventDetail.vue'
+import EventForm from '@/components/EventForm.vue'
 import MonthGrid from '@/components/MonthGrid.vue'
 import TimeGrid from '@/components/TimeGrid.vue'
 import { useCalendarView } from '@/composables/useCalendarView'
@@ -11,6 +12,7 @@ import type { CalendarEvent } from '@/lib/api'
 import { displayColor } from '@/lib/categoryColor'
 import { addDays, diffDays, toIsoDate, visibleRange } from '@/lib/date'
 import { eventSpan } from '@/lib/eventLayout'
+import { newEventForm, type EventForm as EventFormValue } from '@/lib/eventForm'
 
 const props = defineProps<{ now?: () => Date }>()
 const now = props.now ?? (() => new Date())
@@ -23,7 +25,8 @@ const query = computed(() => ({
   from: toIsoDate(range.value.start),
   to: toIsoDate(range.value.end),
 }))
-const { events, categories, status, refreshError, fetchCount, reload, retry } = useEvents(query)
+const { events, categories, status, refreshError, fetchCount, reload, retry, reloadAfterSave } =
+  useEvents(query)
 const detail = useEventDetail(events, fetchCount)
 
 const spans = computed(() => events.value.map(eventSpan))
@@ -47,19 +50,39 @@ function openEvent(ev: CalendarEvent) {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   detail.open(ev)
 }
-async function closeEvent() {
-  detail.close()
+async function restoreFocus() {
   const el = returnFocus
   returnFocus = null
   await nextTick()
   if (el?.isConnected) el.focus()
 }
+async function closeEvent() {
+  detail.close()
+  await restoreFocus()
+}
+
+// 予定の追加モーダル（MDL-02）。開くたびに初期値を求め直す
+const addForm = ref<EventFormValue | null>(null)
+function openAdd() {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  addForm.value = newEventForm(baseDate.value, view.value, now())
+}
+async function closeAdd() {
+  addForm.value = null
+  await restoreFocus()
+}
+async function onSaved() {
+  await closeAdd()
+  await reloadAfterSave()
+}
+
+const modalOpen = computed(() => detail.selected.value != null || addForm.value != null)
 </script>
 
 <template>
   <div class="app">
-    <!-- 予定詳細を開いている間は、背面をクリック・Tabキーで操作できないようにする。false では属性を出さない（inert="false" も有効になるため） -->
-    <div class="calendar" :inert="detail.selected.value != null || undefined">
+    <!-- モーダルを開いている間は、背面をクリック・Tabキーで操作できないようにする。false では属性を出さない（inert="false" も有効になるため） -->
+    <div class="calendar" :inert="modalOpen || undefined">
       <CalendarHeader
         :view="view"
         :period-label="periodLabel"
@@ -67,6 +90,7 @@ async function closeEvent() {
         @prev="goPrev"
         @next="goNext"
         @change-view="setView"
+        @add="openAdd"
       />
       <div v-if="status === 'ready' && refreshError" class="refresh-error" role="status">
         <span>⚠ 最新の予定を取得できませんでした。表示が最新でない可能性があります。</span>
@@ -108,6 +132,14 @@ async function closeEvent() {
       :color="colorOf(detail.selected.value)"
       :deleted="detail.deleted.value"
       @close="closeEvent"
+    />
+    <EventForm
+      v-if="addForm"
+      :initial="addForm"
+      :categories="categories"
+      :now="now"
+      @close="closeAdd"
+      @saved="onSaved"
     />
   </div>
 </template>

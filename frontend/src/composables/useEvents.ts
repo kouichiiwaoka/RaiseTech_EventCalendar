@@ -87,6 +87,16 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
     await runRefresh()
   }
 
+  /**
+   * 保存の後に取り直す。予定を表示しているときは表示を変えずに再取得し、
+   * 読み込み中・取得失敗のときは「読み込み中」を表示して取り直す。
+   * 進行中の取得は中断する（保存より前に出した取得の結果を反映しないため）。
+   */
+  async function reloadAfterSave() {
+    if (status.value === 'ready') await runRefresh()
+    else await load()
+  }
+
   // 同じ期間のまま基準日だけ変わった場合は取り直さない
   watch(() => `${range.value.from}|${range.value.to}`, load, { immediate: true })
 
@@ -103,5 +113,5 @@ export function useEvents(range: Ref<{ from: string; to: string }>) {
     controller?.abort()
   })
 
-  return { events, categories, status, refreshError, fetchCount, reload: load, retry }
+  return { events, categories, status, refreshError, fetchCount, reload: load, retry, reloadAfterSave }
 }
