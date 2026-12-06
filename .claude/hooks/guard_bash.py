@@ -60,9 +60,16 @@ READERS = {
     "curl", "scp", "rsync", "zip", "tar", "gzip", "openssl", "env",
 }
 # 直接実行を検査して通す scripts/ のスクリプト（追加したら settings.json の allow にも加える）
-PROJECT_SCRIPTS = {"break-and-test.sh", "update-issue.sh", "test-backend.sh"}
-# test-backend.sh だけに認める .env の読み込み行。本文からこの1行だけを除いてから検査する（他の .env の読み取りは拒否のまま）
-TEST_BACKEND_ENV_LINE = '  . ./.env >/dev/null 2>&1 || fail ".env の読み込みに失敗しました"'
+PROJECT_SCRIPTS = {"break-and-test.sh", "update-issue.sh", "test-backend.sh", "start-backend.sh", "start-frontend.sh", "stop-local.sh"}
+# .env の読み込みを認めるスクリプトと、その読み込み行。本文からこの1行だけを除いてから検査する（他の .env の読み取りは拒否のまま）
+ENV_LOAD_LINE = '  . ./.env >/dev/null 2>&1 || fail ".env の読み込みに失敗しました"'
+ENV_LOAD_SCRIPTS = {"test-backend.sh", "start-backend.sh"}
+# 引数を取らないスクリプト。引数が付いていれば確認にする
+NO_ARG_SCRIPTS = {"start-backend.sh", "start-frontend.sh", "stop-local.sh"}
+# 確認なしで許可する curl：-s・-S・-f・-i の組み合わせと、ローカルのバックエンドの URL 1つだけ（settings.json の allow と対応）
+CURL_SAFE_FLAG = re.compile(r"^-[sSfi]+$")
+# クエリ（? と &）は含めない。引用符なしでは zsh がグロブ・別コマンドとして扱い、引用符付きでは allow に一致しないため
+CURL_LOCAL_API = re.compile(r"^http://127\.0\.0\.1:8081/[A-Za-z0-9_/%.:+-]*$")
 # test-backend.sh に渡せる引数：パッケージ（./ で始まり .. を含まない）、-v、-run とその値
 TEST_BACKEND_PACKAGE = re.compile(r"^\./([A-Za-z0-9_]+/)*([A-Za-z0-9_]+/?|\.\.\.)?$")
 TEST_BACKEND_RUN = re.compile(r"^[A-Za-z0-9_^$|]+$")
@@ -390,6 +397,8 @@ class Checker:
             self.check_kill(args)
         if cmd in {"docker", "podman", "docker-compose"}:
             self.check_docker(cmd, args, depth)
+        if cmd == "curl":
+            self.check_curl(args, redirects)
         if cmd in {"dropdb", "dropuser"}:
             self.deny("DB の削除は禁止")
         if cmd in DB_CLIENTS:
@@ -435,6 +444,8 @@ class Checker:
             csub = rest[0] if sub == "compose" and rest else sub
             if csub in {"down", "rm", "kill"}:
                 self.deny("コンテナ・ボリュームの削除や強制停止は禁止（docker compose stop / docker stop のみ可）")
+            if csub == "config":
+                self.deny("docker compose config は .env の値を展開して表示するため禁止")
             if csub in {"exec", "run"}:
                 self.check_container_command(args[idx + 1 :], depth, compose=True)
             return
@@ -444,6 +455,14 @@ class Checker:
             self.deny("コンテナ・ボリューム・イメージの削除や強制停止は禁止（docker stop のみ可）")
         if sub in {"exec", "run"}:
             self.check_container_command(args[idx + 1 :], depth)
+
+    def check_curl(self, args, redirects):
+        """settings.json の curl の allow は先頭一致のため、後ろに付けた書き込み・ファイル出力・別の宛先を許可リストで止める。
+        -s・-S・-f・-i の組み合わせと 127.0.0.1:8081 の URL 1つだけの形でなければ確認にする。"""
+        urls = [a for a in args if not a.startswith("-")]
+        flags = [a for a in args if a.startswith("-")]
+        if redirects or len(urls) != 1 or not CURL_LOCAL_API.match(urls[0]) or not all(CURL_SAFE_FLAG.match(f) for f in flags):
+            self.ask("curl は 127.0.0.1:8081 への読み取り（-s・-S・-f・-i と URL 1つ）以外は確認が必要")
 
     def check_container_command(self, args, depth, compose=False):
         i = 0
@@ -505,7 +524,8 @@ class Checker:
 
         - 本文を検査し、禁止操作を含めば拒否する（ask は増やさない。許可は settings.json の allow で行う）。
         - break-and-test.sh は `--` の後をテストのコマンドとして実行するため、その部分を通常のコマンドとして検査する。
-        - test-backend.sh は本文から TEST_BACKEND_ENV_LINE の1行だけを除いて検査し、引数を許可リストで検査する。
+        - ENV_LOAD_SCRIPTS は本文から ENV_LOAD_LINE の1行だけを除いて検査する。test-backend.sh は引数を許可リストで検査し、
+          NO_ARG_SCRIPTS は引数があれば確認にする。
         - scripts/ 内でも PROJECT_SCRIPTS に無いもの、先頭の変数代入・env で環境を変えた実行
           （GOFLAGS・BASH_ENV などで任意のコマンドを実行できる）、実体が scripts/ の外にあるリンクは確認にする。
         """
@@ -526,14 +546,17 @@ class Checker:
         if body is None:
             self.ask(f"scripts/{name} を読めないため確認が必要")
             return True
-        if name == "test-backend.sh":
+        if name in ENV_LOAD_SCRIPTS:
             lines = body.split("\n")
-            if lines.count(TEST_BACKEND_ENV_LINE) != 1:
-                self.ask("test-backend.sh の .env の読み込み行が想定と違うため確認が必要")
+            if lines.count(ENV_LOAD_LINE) != 1:
+                self.ask(f"{name} の .env の読み込み行が想定と違うため確認が必要")
                 return True
-            lines.remove(TEST_BACKEND_ENV_LINE)
+            lines.remove(ENV_LOAD_LINE)
             body = "\n".join(lines)
+        if name == "test-backend.sh":
             self.check_test_backend_args(args)
+        if name in NO_ARG_SCRIPTS and args:
+            self.ask(f"scripts/{name} は引数を取らないため、引数付きの実行は確認が必要")
         self.inspect_file(lambda c: c.check_command(body, depth + 1))
         if name == "break-and-test.sh":
             if "--" not in args or args.index("--") + 1 >= len(args):
