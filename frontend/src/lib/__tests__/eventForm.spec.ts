@@ -6,6 +6,7 @@ import {
   firstErrorField,
   formAtMinute,
   formOnDate,
+  invalidWhenParts,
   newEventForm,
   toEventInput,
   validateForm,
@@ -34,6 +35,18 @@ function form(over: Partial<EventForm> = {}): EventForm {
     ...over,
   }
 }
+
+describe('開始・終了の誤りを付ける欄', () => {
+  it.each([
+    ['時刻だけ不正', form({ startTime: '' }), 'start', { date: false, time: true }],
+    ['日付だけ不正', form({ endDate: '' }), 'end', { date: true, time: false }],
+    ['両方不正', form({ startDate: '', startTime: '' }), 'start', { date: true, time: true }],
+    ['形式は正しい（前後関係など）', form({ endTime: '10:00' }), 'end', { date: true, time: true }],
+    ['終日は日付だけ', form({ allDay: true, startDate: '', startTime: '' }), 'start', { date: true, time: false }],
+  ] as const)('%s', (_, f, side, expected) => {
+    expect(invalidWhenParts(f, side)).toEqual(expected)
+  })
+})
 
 describe('「＋予定を追加」の初期値', () => {
   it('表示中の期間に今日を含む場合は、今日の次の正時から1時間', () => {

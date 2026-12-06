@@ -7,6 +7,7 @@ import {
   changeAllDay,
   changeStart,
   firstErrorField,
+  invalidWhenParts,
   startWeekday,
   toEventInput,
   validateForm,
@@ -69,15 +70,49 @@ const dialog = ref<HTMLElement | null>(null)
 async function focusField(field: string | null) {
   if (!field) return
   await nextTick()
-  const el = dialog.value?.querySelector<HTMLElement>(`[data-field="${field}"]`)
-  el?.focus()
+  // サーバーの誤り repeat は繰り返しの選択欄で示す
+  const key = field === 'repeat' ? 'repeat.type' : field
+  // 誤りを付けた欄のうち、操作できる最初の欄（日付・時刻のうち誤った方、外せない曜日を除く）
+  const candidates = dialog.value?.querySelectorAll<HTMLElement>(`[data-field="${key}"]`) ?? []
+  const target = [...candidates].find((el) => !(el as HTMLInputElement).disabled && el.getAttribute('aria-invalid') !== 'false')
+  ;(target ?? candidates[0])?.focus()
+}
+
+/**
+ * 開始・終了の誤りを付ける欄（日付・時刻）。誤りの文言と同じく保存した時点で決め、次の保存まで変えない。
+ * 時刻欄が消える終日では日付欄に付ける。
+ */
+const NO_PARTS = { date: false, time: false }
+const whenParts = ref({ start: NO_PARTS, end: NO_PARTS })
+function setErrors(found: FormErrors) {
+  errors.value = found
+  whenParts.value = {
+    start: found.start ? invalidWhenParts(form.value, 'start') : NO_PARTS,
+    end: found.end ? invalidWhenParts(form.value, 'end') : NO_PARTS,
+  }
+}
+const startInvalid = computed(() => ({
+  date: whenParts.value.start.date || (form.value.allDay && !!errors.value.start),
+  time: whenParts.value.start.time,
+}))
+const endInvalid = computed(() => ({
+  date: whenParts.value.end.date || (form.value.allDay && !!errors.value.end),
+  time: whenParts.value.end.time,
+}))
+const endTypeAria = computed(() => ({
+  'aria-invalid': !!errors.value['repeat.endType'],
+  'aria-describedby': errorId('repeat.endType', errors.value['repeat.endType']),
+}))
+/** 誤りの文言の id（表示中だけ） */
+function errorId(key: string, shown: unknown): string | undefined {
+  return shown ? `ef-${key.replace('.', '-')}-error` : undefined
 }
 
 async function save() {
   if (saving.value) return
   saveFailed.value = false
   const found = validateForm(form.value)
-  errors.value = found
+  setErrors(found)
   if (Object.keys(found).length > 0) {
     await focusField(firstErrorField(found))
     return
@@ -96,7 +131,7 @@ async function save() {
   // サーバーが入力の誤りを返した場合は該当する欄に表示する。それ以外は上部に失敗を表示する
   const e = failure
   if (e instanceof ApiError && e.code === 'validation_error' && e.fields && Object.keys(e.fields).length > 0) {
-    errors.value = e.fields
+    setErrors(e.fields)
     if (Object.keys(e.fields).some((k) => !shownFields.has(k))) saveFailed.value = true
     await focusField(firstErrorField(e.fields))
   } else {
@@ -174,19 +209,23 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                 type="date"
                 aria-label="開始日"
                 :value="form.startDate"
-                :aria-invalid="!!errors.start"
+                :aria-invalid="startInvalid.date"
+                :aria-describedby="errorId('start', errors.start)"
                 @change="onStartDate"
               />
               <input
                 v-if="!form.allDay"
+                data-field="start"
                 type="time"
                 step="300"
                 aria-label="開始時刻"
                 :value="form.startTime"
+                :aria-invalid="startInvalid.time"
+                :aria-describedby="errorId('start', errors.start)"
                 @change="onStartTime"
               />
             </div>
-            <p v-if="errors.start" class="error">{{ errors.start }}</p>
+            <p v-if="errors.start" id="ef-start-error" class="error">{{ errors.start }}</p>
           </div>
         </div>
 
@@ -199,21 +238,37 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                 data-field="end"
                 type="date"
                 aria-label="終了日"
-                :aria-invalid="!!errors.end"
+                :aria-invalid="endInvalid.date"
+                :aria-describedby="errorId('end', errors.end)"
               />
-              <input v-if="!form.allDay" v-model="form.endTime" type="time" step="300" aria-label="終了時刻" />
+              <input
+                v-if="!form.allDay"
+                v-model="form.endTime"
+                data-field="end"
+                type="time"
+                step="300"
+                aria-label="終了時刻"
+                :aria-invalid="endInvalid.time"
+                :aria-describedby="errorId('end', errors.end)"
+              />
             </div>
-            <p v-if="errors.end" class="error">{{ errors.end }}</p>
+            <p v-if="errors.end" id="ef-end-error" class="error">{{ errors.end }}</p>
           </div>
         </div>
 
         <div class="field">
           <label for="ef-repeat">繰り返し</label>
           <div>
-            <select id="ef-repeat" v-model="form.repeatType" data-field="repeat.type">
+            <select
+              id="ef-repeat"
+              v-model="form.repeatType"
+              data-field="repeat.type"
+              :aria-invalid="!!repeatError"
+              :aria-describedby="errorId('repeat', repeatError)"
+            >
               <option v-for="r in repeatTypes" :key="r.value" :value="r.value">{{ r.label }}</option>
             </select>
-            <p v-if="repeatError" class="error">{{ repeatError }}</p>
+            <p v-if="repeatError" id="ef-repeat-error" class="error">{{ repeatError }}</p>
           </div>
         </div>
 
@@ -224,14 +279,18 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
               <label v-for="(code, i) in WEEKDAY_CODES" :key="code" class="inline">
                 <input
                   type="checkbox"
-                  :data-field="i === 0 ? 'repeat.weekdays' : undefined"
+                  data-field="repeat.weekdays"
                   :checked="form.weekdays.includes(code)"
                   :disabled="code === lockedWeekday"
+                  :aria-invalid="!!errors['repeat.weekdays']"
+                  :aria-describedby="errorId('repeat.weekdays', errors['repeat.weekdays'])"
                   @change="toggleWeekday(code, ($event.target as HTMLInputElement).checked)"
                 />{{ weekdayLabel(i) }}
               </label>
             </div>
-            <p v-if="errors['repeat.weekdays']" class="error">{{ errors['repeat.weekdays'] }}</p>
+            <p v-if="errors['repeat.weekdays']" id="ef-repeat-weekdays-error" class="error">
+              {{ errors['repeat.weekdays'] }}
+            </p>
           </div>
         </div>
 
@@ -239,18 +298,28 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
           <span id="ef-end-type-label">終了条件</span>
           <div>
             <div class="end-type" role="radiogroup" aria-labelledby="ef-end-type-label">
+              <!-- 終了条件の誤りは各ラジオに付ける（グループに付けると内側の終了日・回数の欄にも読まれるため） -->
               <label class="inline">
-                <input v-model="form.endType" data-field="repeat.endType" type="radio" value="none" /> なし
+                <input v-model="form.endType" v-bind="endTypeAria" data-field="repeat.endType" type="radio" value="none" />
+                なし
               </label>
-              <label class="inline"><input v-model="form.endType" type="radio" value="until" /> 終了日</label>
+              <label class="inline">
+                <input v-model="form.endType" v-bind="endTypeAria" data-field="repeat.endType" type="radio" value="until" />
+                終了日
+              </label>
               <input
                 v-model="form.until"
                 data-field="repeat.until"
                 type="date"
                 aria-label="繰り返しの終了日"
                 :disabled="form.endType !== 'until'"
+                :aria-invalid="!!errors['repeat.until']"
+                :aria-describedby="errorId('repeat.until', errors['repeat.until'])"
               />
-              <label class="inline"><input v-model="form.endType" type="radio" value="count" /> 回数</label>
+              <label class="inline">
+                <input v-model="form.endType" v-bind="endTypeAria" data-field="repeat.endType" type="radio" value="count" />
+                回数
+              </label>
               <input
                 v-model="form.count"
                 data-field="repeat.count"
@@ -260,11 +329,15 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                 max="999"
                 aria-label="繰り返しの回数"
                 :disabled="form.endType !== 'count'"
+                :aria-invalid="!!errors['repeat.count']"
+                :aria-describedby="errorId('repeat.count', errors['repeat.count'])"
               />回
             </div>
-            <p v-if="errors['repeat.endType']" class="error">{{ errors['repeat.endType'] }}</p>
-            <p v-if="errors['repeat.until']" class="error">{{ errors['repeat.until'] }}</p>
-            <p v-if="errors['repeat.count']" class="error">{{ errors['repeat.count'] }}</p>
+            <p v-if="errors['repeat.endType']" id="ef-repeat-endType-error" class="error">
+              {{ errors['repeat.endType'] }}
+            </p>
+            <p v-if="errors['repeat.until']" id="ef-repeat-until-error" class="error">{{ errors['repeat.until'] }}</p>
+            <p v-if="errors['repeat.count']" id="ef-repeat-count-error" class="error">{{ errors['repeat.count'] }}</p>
           </div>
         </div>
 
@@ -277,6 +350,8 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                 id="ef-category"
                 data-field="categoryId"
                 :value="form.categoryId ?? ''"
+                :aria-invalid="!!errors.categoryId"
+                :aria-describedby="errorId('categoryId', errors.categoryId)"
                 @change="onCategory"
               >
                 <option value="">カテゴリ未設定</option>
@@ -284,7 +359,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
                 <option v-if="categoryMissing" :value="form.categoryId ?? ''">（削除されたカテゴリ）</option>
               </select>
             </div>
-            <p v-if="errors.categoryId" class="error">{{ errors.categoryId }}</p>
+            <p v-if="errors.categoryId" id="ef-categoryId-error" class="error">{{ errors.categoryId }}</p>
           </div>
         </div>
 
@@ -296,8 +371,10 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
               v-model="form.description"
               data-field="description"
               rows="3"
+              :aria-invalid="!!errors.description"
+              :aria-describedby="errorId('description', errors.description)"
             ></textarea>
-            <p v-if="errors.description" class="error">{{ errors.description }}</p>
+            <p v-if="errors.description" id="ef-description-error" class="error">{{ errors.description }}</p>
           </div>
         </div>
 
