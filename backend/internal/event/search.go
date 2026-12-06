@@ -3,6 +3,8 @@ package event
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/textutil"
 )
 
 // MaxKeywordLength はキーワードの文字数の上限。タイトルの上限に合わせる。
@@ -18,10 +20,11 @@ const (
 var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
 // PrepareKeyword は前後の空白（全角を含む）を除いて検証する。途中の空白も含めて1つの語句として扱う。
+// 見えない文字（textutil.Invisible）と空白だけなら空欄と同じに扱う。見える文字があれば入力どおり使う。
 func PrepareKeyword(s string) (string, string) {
 	k := strings.TrimSpace(s)
 	switch n := utf8.RuneCountInString(k); {
-	case n == 0:
+	case n == 0 || textutil.Invisible(k):
 		return "", MsgKeywordRequired
 	case n > MaxKeywordLength:
 		return "", MsgKeywordTooLong
