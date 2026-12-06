@@ -67,6 +67,6 @@ Git操作の許可と禁止、Issue・ブランチ・コミット・PR・マー�
 - テストの計画・実行は`/plan-and-run-tests`スキルと [テスト運用ルール](運用/テスト運用ルール.md) に従う。
 - ローカルでの起動とブラウザでの確認は`/check-in-browser`スキルに従う。
 - セッションの作業の進め方のふり返りは`/review-session`スキルで行う。
-- Issueの更新（チェック・コメント・親Issueへの追記）は`scripts/update-issue.sh`、実装を壊してテストを確かめる作業は`scripts/break-and-test.sh`、DBを使うテストを含むバックエンドのテストは`scripts/test-backend.sh`、ローカルの起動は`scripts/start-backend.sh`（Docker Desktop・MySQL・バックエンド）と`scripts/start-frontend.sh`、停止は`scripts/stop-local.sh`を使う。
+- Issueの更新（チェック・コメント・コメントとチェックを1回で・親Issueへの追記）は`scripts/update-issue.sh`、実装を壊してテストを確かめる作業は`scripts/break-and-test.sh`、DBを使うテストを含むバックエンドのテストは`scripts/test-backend.sh`、フロントエンドの単体テスト・型チェック・lint・ビルドは`scripts/check-frontend.sh`、ローカルの起動は`scripts/start-backend.sh`（Docker Desktop・MySQL・バックエンド）と`scripts/start-frontend.sh`、停止は`scripts/stop-local.sh`を使う。
 - これらのスクリプトは、リポジトリのルートを作業ディレクトリにして`scripts/<名前>.sh ...`の形で単独で実行する。前に`cd ... &&`や変数代入を付けたり、他のコマンドとつなげたりしない。`.claude/settings.json`の許可はコマンドの先頭が一致したときだけ効くため、前に何か付くと確認プロンプトが出る。作業ディレクトリがルートでない場合は、`cd`を別の呼び出しで先に行う。
 - Terraform品質確認のスキルは未作成（[今後の作成予定](運用/今後の作成予定.md)）。
