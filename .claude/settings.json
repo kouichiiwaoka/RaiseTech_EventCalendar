@@ -83,6 +83,7 @@
       "Bash(scripts/break-and-test.sh:*)",
       "Bash(scripts/update-issue.sh:*)",
       "Bash(scripts/test-backend.sh:*)",
+      "Bash(scripts/check-frontend.sh:*)",
       "Bash(scripts/start-backend.sh)",
       "Bash(scripts/start-frontend.sh)",
       "Bash(scripts/stop-local.sh)",
