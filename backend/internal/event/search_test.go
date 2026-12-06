@@ -15,6 +15,16 @@ func TestPrepareKeyword(t *testing.T) {
 		{" 　", "", MsgKeywordRequired},
 		{strings.Repeat("あ", 100), strings.Repeat("あ", 100), ""},
 		{strings.Repeat("あ", 101), "", MsgKeywordTooLong},
+		// 見えない文字と空白だけなら空欄と同じ
+		{"\u200b", "", MsgKeywordRequired},
+		{" \u3164 ", "", MsgKeywordRequired},
+		{"\u2800", "", MsgKeywordRequired},
+		{"\u0301", "", MsgKeywordRequired},
+		{"\u3000\u200b\u3000", "", MsgKeywordRequired},
+		{strings.Repeat("\u200b", 101), "", MsgKeywordRequired},
+		// 見える文字があれば見えない文字も含めて入力どおり
+		{"会\u200b議", "会\u200b議", ""},
+		{"\u200b会議\u200b", "\u200b会議\u200b", ""},
 	}
 	for _, c := range cases {
 		got, msg := PrepareKeyword(c.in)

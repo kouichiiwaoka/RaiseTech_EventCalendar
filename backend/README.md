@@ -196,7 +196,7 @@ curl http://127.0.0.1:8081/api/health
 | 期間が366日を超える | 400 | `validation_error` | `end`：予定の期間は366日以内にしてください。 |
 | カテゴリが無い（`0`を含む） | 400 | `validation_error` | `categoryId`：カテゴリが見つかりません。 |
 | 一覧の`from`・`to`が無い・形式の誤り・`to`が`from`より前・366日超 | 400 | `validation_error` | `from`・`to`に理由 |
-| 検索の`q`が無い・空白のみ / 101文字以上 | 400 | `validation_error` | `q`：キーワードを入力してください。 / キーワードは100文字以内で入力してください。 |
+| 検索の`q`が無い・空白と見えない文字のみ / 101文字以上 | 400 | `validation_error` | `q`：キーワードを入力してください。 / キーワードは100文字以内で入力してください。 |
 | 検索の`from`・`to`の片方だけを指定、または一覧と同じ誤り | 400 | `validation_error` | `from`・`to`に理由 |
 | 繰り返しの値の誤り（曜日なし・開始日の曜日を含まない・終了日が開始日より前・回数の範囲外など） | 400 | `validation_error` | `repeat.type`・`repeat.weekdays`・`repeat.endType`・`repeat.until`・`repeat.count`に理由 |
 | 「この予定のみ」の編集で`repeat`を送った | 400 | `validation_error` | `repeat`：この予定のみの変更では、繰り返しの設定は変更できません。 |

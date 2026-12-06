@@ -1,4 +1,4 @@
-// Package textutil は、予定のタイトルとカテゴリ名で共通に使う見えない文字の判定をまとめる。
+// Package textutil は、予定のタイトル・カテゴリ名・検索キーワードで共通に使う見えない文字の判定をまとめる。
 package textutil
 
 import (
