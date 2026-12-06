@@ -3,10 +3,11 @@ package category
 
 import (
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/textutil"
 )
 
 const (
@@ -43,7 +44,7 @@ func Prepare(name, color string) (Input, map[string]string) {
 
 	errs := map[string]string{}
 	switch n := utf8.RuneCountInString(in.Name); {
-	case n == 0 || invisible(in.Name):
+	case n == 0 || textutil.Invisible(in.Name):
 		errs["name"] = MsgNameRequired
 	case n > MaxNameLength:
 		errs["name"] = MsgNameTooLong
@@ -60,19 +61,11 @@ func Prepare(name, color string) (Input, map[string]string) {
 	return in, nil
 }
 
-// invisible は、空白とゼロ幅スペースなどの書式文字（Unicode の Cf）だけでできていれば true を返す。
-// これらは TrimSpace で除かれず、見た目が空の名前になるため空欄と同じに扱う。
-func invisible(s string) bool {
-	for _, r := range s {
-		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
-}
-
-// NameKey は同名判定用の値を返す。NFKCで全角・半角をそろえ、大文字を小文字にする。
+// NameKey は同名判定用の値を返す。書式文字（Cf）を除いてから前後の空白を除き、
+// NFKCで全角・半角をそろえ、大文字を小文字にする。結合文字（濁点など）は除かない。
+// 書式文字だけの名前は Prepare で先にはじくため、空文字が保存されることはない。
 // 仕様の対象は英字の大文字・小文字のため、strings.ToLower で足りる。
 func NameKey(name string) string {
-	return strings.ToLower(norm.NFKC.String(name))
+	s := strings.TrimSpace(textutil.StripFormat(name))
+	return strings.ToLower(norm.NFKC.String(s))
 }

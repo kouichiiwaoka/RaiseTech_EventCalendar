@@ -14,6 +14,9 @@ func jst(s string) time.Time {
 	return t
 }
 
+// runes は符号位置の並びから文字列を作る。見えない文字をソースに直接書かないために使う。
+func runes(rs ...rune) string { return string(rs) }
+
 func TestPrepareTitleAndDescription(t *testing.T) {
 	base := Raw{Start: "2026-12-03T10:00:00+09:00", End: "2026-12-03T11:00:00+09:00"}
 	tests := []struct {
@@ -25,6 +28,14 @@ func TestPrepareTitleAndDescription(t *testing.T) {
 		{"前後の空白を除く", " 会議　", "", nil, "会議", nil},
 		{"空欄", "", "", map[string]string{"title": MsgTitleRequired}, "", nil},
 		{"全角空白のみ", "　 ", "", map[string]string{"title": MsgTitleRequired}, "", nil},
+		// 見えない文字だけのタイトルは空欄と同じ（文字の種類は textutil のテストで確かめる）
+		{"ゼロ幅スペースのみ", runes(0x200B), "", map[string]string{"title": MsgTitleRequired}, "", nil},
+		{"書式文字と空白のみ", runes(' ', 0x2060, 0xFEFF, 0x00AD, ' '), "", map[string]string{"title": MsgTitleRequired}, "", nil},
+		{"ハングルのフィラーのみ", runes(0x3164), "", map[string]string{"title": MsgTitleRequired}, "", nil},
+		{"点字の空白のみ", runes(0x2800), "", map[string]string{"title": MsgTitleRequired}, "", nil},
+		{"結合文字のみ", runes(0x0301, 0x0308), "", map[string]string{"title": MsgTitleRequired}, "", nil},
+		{"見える文字があれば書式文字も残して保存", runes('a', 0x200B), "", nil, runes('a', 0x200B), nil},
+		{"結合文字付きの文字は保存", runes('e', 0x0301), "", nil, runes('e', 0x0301), nil},
 		{"100文字（絵文字）", strings.Repeat("😀", 100), "", nil, strings.Repeat("😀", 100), nil},
 		{"101文字（全角）", strings.Repeat("あ", 101), "", map[string]string{"title": MsgTitleTooLong}, "", nil},
 		{"説明2000文字", "a", strings.Repeat("説", 2000), nil, "a", ptr(strings.Repeat("説", 2000))},

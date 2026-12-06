@@ -5,6 +5,9 @@ import (
 	"testing"
 )
 
+// s は符号位置の並びから文字列を作る。見えない文字をソースに直接書かないために使う。
+func s(rs ...rune) string { return string(rs) }
+
 func TestNameKey(t *testing.T) {
 	tests := []struct {
 		a, b string
@@ -17,6 +20,13 @@ func TestNameKey(t *testing.T) {
 		{"しごと", "シゴト", false}, // ひらがなとカタカナは区別する
 		{"は", "ば", false},     // 濁点の有無は区別する
 		{"㍿", "株式会社", true},
+		// 書式文字（ゼロ幅スペースなど）だけが違う名前は同じ
+		{"a", s('a', 0x200B), true},
+		{"Work", s('w', 0x200B, 'o', 'r', 'k'), true},
+		{"work", s(0x2060, 'ｗ', 'ｏ', 'ｒ', 'ｋ', 0x00AD), true},
+		{"work", s(0x200B, ' ', 'w', 'o', 'r', 'k'), true}, // 書式文字を除いてから前後の空白を除く
+		{s('か', 0x200D, 0x3099), "が", true},                // 書式文字を除いてからNFKCで合成する
+		{s('は', 0x309A), "は", false},                       // 結合文字（半濁点）は除かない
 	}
 	for _, tt := range tests {
 		if got := NameKey(tt.a) == NameKey(tt.b); got != tt.same {
@@ -43,11 +53,15 @@ func TestPrepare(t *testing.T) {
 		{name: " " + zwsp + wj + bom + " ", color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
 		{name: shy, color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
 		{name: "\t\n", color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		// 書式文字以外の見えない文字だけの名前も空欄と同じ（文字の種類は textutil のテストで確かめる）
+		{name: s(0x3164), color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		{name: s(0x2800) + zwsp, color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
+		{name: s(0x0301), color: "red", wantErrs: map[string]string{"name": MsgNameRequired}},
 		{name: "a" + zwsp, color: "red", wantName: "a" + zwsp}, // 見える文字があれば保存する
 		{name: "趣味", color: "black", wantErrs: map[string]string{"color": MsgColorInvalid}},
 		{name: "", color: "", wantErrs: map[string]string{"name": MsgNameRequired, "color": MsgColorInvalid}},
 		// U+FDFA はNFKCで18文字に展開される。30文字でも name_key が120文字を超える
-		{name: strings.Repeat("ﷺ", 7), color: "red", wantErrs: map[string]string{"name": MsgNameKeyLong}},
+		{name: strings.Repeat(s(0xFDFA), 7), color: "red", wantErrs: map[string]string{"name": MsgNameKeyLong}},
 	}
 	for _, tt := range tests {
 		in, errs := Prepare(tt.name, tt.color)

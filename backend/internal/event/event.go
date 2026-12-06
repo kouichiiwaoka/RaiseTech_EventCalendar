@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kouichiiwaoka/RaiseTech_EventCalendar/backend/internal/textutil"
 )
 
 const (
@@ -69,7 +71,7 @@ func Prepare(r Raw) (Input, map[string]string) {
 	in := Input{Title: strings.TrimSpace(r.Title), AllDay: r.AllDay, CategoryID: r.CategoryID}
 
 	switch n := utf8.RuneCountInString(in.Title); {
-	case n == 0:
+	case n == 0 || textutil.Invisible(in.Title):
 		errs["title"] = MsgTitleRequired
 	case n > MaxTitleLength:
 		errs["title"] = MsgTitleTooLong
