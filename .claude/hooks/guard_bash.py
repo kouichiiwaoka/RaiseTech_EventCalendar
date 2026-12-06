@@ -60,7 +60,12 @@ READERS = {
     "curl", "scp", "rsync", "zip", "tar", "gzip", "openssl", "env",
 }
 # 直接実行を検査して通す scripts/ のスクリプト（追加したら settings.json の allow にも加える）
-PROJECT_SCRIPTS = {"break-and-test.sh", "update-issue.sh"}
+PROJECT_SCRIPTS = {"break-and-test.sh", "update-issue.sh", "test-backend.sh"}
+# test-backend.sh だけに認める .env の読み込み行。本文からこの1行だけを除いてから検査する（他の .env の読み取りは拒否のまま）
+TEST_BACKEND_ENV_LINE = '  . ./.env >/dev/null 2>&1 || fail ".env の読み込みに失敗しました"'
+# test-backend.sh に渡せる引数：パッケージ（./ で始まり .. を含まない）、-v、-run とその値
+TEST_BACKEND_PACKAGE = re.compile(r"^\./([A-Za-z0-9_]+/)*([A-Za-z0-9_]+/?|\.\.\.)?$")
+TEST_BACKEND_RUN = re.compile(r"^[A-Za-z0-9_^$|]+$")
 GLOB_OR_EXPANSION = re.compile(r"[$*?\[{~\\]")
 
 
@@ -267,8 +272,12 @@ class Checker:
     def check_tokens(self, tokens, depth=0):
         self.check_env_dump(tokens)
         compound_end = bool(tokens) and tokens[0] in {"}", "done", "fi", "esac"}  # `{ ...; } > f` は中身を書く
-        tokens, redirects = self.split_redirects(self.strip_wrappers(tokens))
-        tokens = self.strip_wrappers(tokens)
+        original = tokens
+        stripped = self.strip_wrappers(tokens)
+        unredirected, redirects = self.split_redirects(stripped)
+        tokens = self.strip_wrappers(unredirected)
+        # 先頭の変数代入・env などで環境を変えて実行している（`> f X=1 cmd` のようにリダイレクトの後ろも含む）
+        wrapped = len(stripped) != len(original) or len(tokens) != len(unredirected)
         for op, target in redirects:
             if "<" in op and op not in {"<<", "<<<"} and SECRET_PATH.search(target):
                 self.deny("AWS の認証情報・Terraform の state を読む操作は禁止")
@@ -306,7 +315,7 @@ class Checker:
                 # シェル経由のスクリプト実行は常に確認にする。scripts/ の許可済みスクリプトは直接実行する（下の check_project_script）
                 self.ask("シェルへの標準入力・スクリプト実行は内容を検査できないため確認が必要")
             return
-        if self.check_project_script(first, args, depth):
+        if self.check_project_script(first, args, depth, wrapped):
             return
         if cmd == "eval":
             self.check_command(" ".join(args), depth + 1)
@@ -463,25 +472,40 @@ class Checker:
         elif service == "s3" and op in {"cp", "mv", "rm", "sync", "mb", "rb"} or AWS_MUTATING.match(op):
             self.ask(f"aws {service} {op} は AWS のリソースを直接変更するため確認が必要（変更は Terraform で行う）")
 
-    def check_project_script(self, first, args, depth):
+    def check_project_script(self, first, args, depth, wrapped=False):
         """プロジェクトの scripts/ のスクリプトを直接実行する場合の検査。対象でなければ False を返す。
 
         - 本文を検査し、禁止操作を含めば拒否する（ask は増やさない。許可は settings.json の allow で行う）。
         - break-and-test.sh は `--` の後をテストのコマンドとして実行するため、その部分を通常のコマンドとして検査する。
-        - scripts/ 内でも PROJECT_SCRIPTS に無いものは確認にする。
+        - test-backend.sh は本文から TEST_BACKEND_ENV_LINE の1行だけを除いて検査し、引数を許可リストで検査する。
+        - scripts/ 内でも PROJECT_SCRIPTS に無いもの、先頭の変数代入・env で環境を変えた実行
+          （GOFLAGS・BASH_ENV などで任意のコマンドを実行できる）、実体が scripts/ の外にあるリンクは確認にする。
         """
         project = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
         path = os.path.realpath(first)
         if os.path.dirname(path) != os.path.join(project, "scripts"):
+            if os.path.basename(os.path.dirname(os.path.normpath(first))) == "scripts" and os.path.basename(first) in PROJECT_SCRIPTS:
+                self.ask(f"scripts/{os.path.basename(first)} の実体が scripts/ の外にあるため確認が必要")
+                return True
             return False
         name = os.path.basename(path)
         if name not in PROJECT_SCRIPTS:
             self.ask(f"scripts/{name} は検査対象に登録されていないため確認が必要")
             return True
+        if wrapped:
+            self.ask(f"scripts/{name} を変数代入・env 付きで実行する場合は確認が必要")
         body = read_script(path)
         if body is None:
             self.ask(f"scripts/{name} を読めないため確認が必要")
             return True
+        if name == "test-backend.sh":
+            lines = body.split("\n")
+            if lines.count(TEST_BACKEND_ENV_LINE) != 1:
+                self.ask("test-backend.sh の .env の読み込み行が想定と違うため確認が必要")
+                return True
+            lines.remove(TEST_BACKEND_ENV_LINE)
+            body = "\n".join(lines)
+            self.check_test_backend_args(args)
         self.inspect_file(lambda c: c.check_command(body, depth + 1))
         if name == "break-and-test.sh":
             if "--" not in args or args.index("--") + 1 >= len(args):
@@ -489,6 +513,21 @@ class Checker:
             else:
                 self.check_tokens(args[args.index("--") + 1 :], depth + 1)
         return True
+
+    def check_test_backend_args(self, args):
+        """test-backend.sh の引数を許可リストで検査する。-exec・-toolexec などのフラグや .. を含むパスは確認にする。"""
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a == "-v" or TEST_BACKEND_PACKAGE.match(a) and ".." not in a.replace("...", ""):
+                i += 1
+            elif a == "-run" and i + 1 < len(args) and TEST_BACKEND_RUN.match(args[i + 1]):
+                i += 2
+            elif a.startswith("-run=") and TEST_BACKEND_RUN.match(a[len("-run="):]):
+                i += 1
+            else:
+                self.ask(f"test-backend.sh の引数 {a} は許可リストに無いため確認が必要")
+                return
 
     def check_trash(self, args):
         """macOS 標準の trash（ゴミ箱へ移動）だけを、こうくんの確認つきで許可する。"""

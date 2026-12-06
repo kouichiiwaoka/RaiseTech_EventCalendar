@@ -57,5 +57,5 @@ Git操作の許可と禁止、Issue・ブランチ・コミット・PR・マー�
 - 機能の実装とテストの後、統合前の仕上げ（完成した差分の独立レビューと文書の反映）には `/review-feature-quality` スキルを使う。
 - テストの計画・実行は `/plan-and-run-tests` スキルと [テスト運用ルール](運用/テスト運用ルール.md) に従う。
 - ローカルでの起動とブラウザでの確認は `/check-in-browser` スキルに従う。
-- Issueの更新（チェック・コメント・親Issueへの追記）は `scripts/update-issue.sh`、実装を壊してテストを確かめる作業は `scripts/break-and-test.sh` を使う。
+- Issueの更新（チェック・コメント・親Issueへの追記）は `scripts/update-issue.sh`、実装を壊してテストを確かめる作業は `scripts/break-and-test.sh`、DBを使うテストを含むバックエンドのテストは `scripts/test-backend.sh` を使う。
 - Terraform品質確認のスキルは未作成（[今後の作成予定](運用/今後の作成予定.md)）。
