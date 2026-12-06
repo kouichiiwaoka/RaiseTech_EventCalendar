@@ -219,6 +219,18 @@ function isTime(s: string): boolean {
   return m != null && Number(m[1]) < 24 && Number(m[2]) < 60
 }
 
+/**
+ * 開始・終了の誤りを付ける欄（日付・時刻）。形式が誤っている欄を返し、
+ * どちらの形式も正しい誤り（前後関係・期間・サーバーの誤り）は両方の欄とする。終日は日付だけ。
+ */
+export function invalidWhenParts(form: EventForm, side: 'start' | 'end'): { date: boolean; time: boolean } {
+  if (form.allDay) return { date: true, time: false }
+  const date = !isDate(side === 'start' ? form.startDate : form.endDate)
+  const time = !isTime(side === 'start' ? form.startTime : form.endTime)
+  if (!date && !time) return { date: true, time: true }
+  return { date, time }
+}
+
 /** 入力を確かめる（機能仕様書 第2.1・2.2節）。問題が無ければ空のオブジェクト */
 export function validateForm(form: EventForm): FormErrors {
   const errors: FormErrors = {}

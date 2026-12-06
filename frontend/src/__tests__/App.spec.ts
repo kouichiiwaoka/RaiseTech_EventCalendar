@@ -1058,6 +1058,190 @@ describe('予定の追加（MDL-02）', () => {
     expect(posts).toHaveLength(0)
   })
 
+  describe('誤りの文言を欄と結び付ける', () => {
+    /** aria-describedby が指す要素の文言（無ければ null） */
+    function described(el: HTMLElement): string | null {
+      const id = el.getAttribute('aria-describedby')
+      if (!id) return null
+      return document.getElementById(id)?.textContent?.trim() ?? null
+    }
+    const el = (label: string) => q().getByLabelText(label)
+    async function save() {
+      await fireEvent.click(q().getByRole('button', { name: '保存' }))
+    }
+    async function openWithTitle() {
+      await openAdd()
+      await fireEvent.update(q().getByLabelText(/タイトル/), '会議')
+    }
+    function serverError(fields: Record<string, string>) {
+      onPost = () => json({ error: { code: 'validation_error', message: '入力内容を確認してください。', fields } }, 400)
+    }
+
+    it('タイトルの誤りを入力欄に結び付ける', async () => {
+      await openAdd()
+      await save()
+      const title = q().getByLabelText(/タイトル/)
+      expect(title.getAttribute('aria-invalid')).toBe('true')
+      expect(described(title)).toBe('タイトルを入力してください。')
+    })
+
+    it.each([
+      ['開始', '開始日', '開始時刻', '開始日時を正しく入力してください。'],
+      ['終了', '終了日', '終了時刻', '終了日時を正しく入力してください。'],
+    ])('%sの時刻だけが誤りなら時刻欄に付け、時刻欄へ入力位置を移す', async (_, dateLabel, timeLabel, message) => {
+      await openWithTitle()
+      // 開始時刻は change、終了時刻は v-model（input）で受け取るため両方を起こす
+      await fireEvent.update(el(timeLabel), '')
+      await fireEvent.change(el(timeLabel), { target: { value: '' } })
+      await save()
+      expect(el(timeLabel).getAttribute('aria-invalid')).toBe('true')
+      expect(el(dateLabel).getAttribute('aria-invalid')).toBe('false')
+      expect(described(el(timeLabel))).toBe(message)
+      expect(described(el(dateLabel))).toBe(message)
+      expect(document.activeElement).toBe(el(timeLabel))
+      expect(posts).toHaveLength(0)
+    })
+
+    it('開始日が誤りなら日付欄に付け、日付欄へ入力位置を移す', async () => {
+      await openWithTitle()
+      await fireEvent.change(el('開始日'), { target: { value: '' } })
+      await save()
+      expect(el('開始日').getAttribute('aria-invalid')).toBe('true')
+      expect(el('開始時刻').getAttribute('aria-invalid')).toBe('false')
+      expect(document.activeElement).toBe(el('開始日'))
+    })
+
+    it.each([
+      ['終了が開始より前', '2026-12-05', '10:00', '終了日時は開始日時より後にしてください。'],
+      ['期間が366日を超える', '2027-12-06', '12:00', '予定の期間は366日以内にしてください。'],
+    ])('%sなら終了日・終了時刻の両方に付け、日付欄へ入力位置を移す', async (_, date, time, message) => {
+      await openWithTitle()
+      await fireEvent.update(el('終了日'), date)
+      await fireEvent.update(el('終了時刻'), time)
+      await save()
+      expect(el('終了日').getAttribute('aria-invalid')).toBe('true')
+      expect(el('終了時刻').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('終了日'))).toBe(message)
+      expect(described(el('終了時刻'))).toBe(message)
+      expect(document.activeElement).toBe(el('終了日'))
+    })
+
+    it('誤りの表示中に終日へ切り替えても、日付欄の結び付けは切れない', async () => {
+      await openWithTitle()
+      await fireEvent.change(el('開始時刻'), { target: { value: '' } })
+      await save()
+      await fireEvent.click(el('終日'))
+      expect(q().queryByLabelText('開始時刻')).toBeNull()
+      expect(el('開始日').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('開始日'))).toBe('開始日時を正しく入力してください。')
+    })
+
+    it('誤りの表示中に時刻を直しても、次の保存まで付ける欄は変わらない', async () => {
+      await openWithTitle()
+      await fireEvent.change(el('開始時刻'), { target: { value: '' } })
+      await save()
+      await fireEvent.change(el('開始時刻'), { target: { value: '09:00' } })
+      expect(el('開始時刻').getAttribute('aria-invalid')).toBe('true')
+      expect(el('開始日').getAttribute('aria-invalid')).toBe('false')
+    })
+
+    it('終日で開始日が誤りなら開始日へ入力位置を移す', async () => {
+      await openWithTitle()
+      await fireEvent.click(el('終日'))
+      await fireEvent.change(el('開始日'), { target: { value: '' } })
+      await save()
+      expect(el('開始日').getAttribute('aria-invalid')).toBe('true')
+      expect(document.activeElement).toBe(el('開始日'))
+    })
+
+    it('曜日の誤りは各曜日に付け、外せない曜日を除いた最初の曜日へ入力位置を移す（開始日が日曜）', async () => {
+      serverError({ 'repeat.weekdays': '曜日には開始日の曜日を含めてください。' })
+      await openWithTitle()
+      await fireEvent.change(el('開始日'), { target: { value: '2026-12-06' } })
+      await fireEvent.update(el('繰り返し'), 'weekly')
+      expect((el('日') as HTMLInputElement).disabled).toBe(true)
+      await save()
+      await q().findByText('曜日には開始日の曜日を含めてください。')
+      for (const d of ['日', '月', '土']) {
+        expect(el(d).getAttribute('aria-invalid')).toBe('true')
+        expect(described(el(d))).toBe('曜日には開始日の曜日を含めてください。')
+      }
+      expect(document.activeElement).toBe(el('月'))
+    })
+
+    it('回数・繰り返しの終了日の誤りはそれぞれの欄に付け、その欄へ入力位置を移す', async () => {
+      await openWithTitle()
+      await fireEvent.update(el('繰り返し'), 'daily')
+      await fireEvent.click(el('回数'))
+      await fireEvent.update(el('繰り返しの回数'), '0')
+      await save()
+      expect(el('繰り返しの回数').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('繰り返しの回数'))).toBe('回数は1〜999回で入力してください。')
+      expect(el('繰り返しの終了日').getAttribute('aria-invalid')).toBe('false')
+      expect(document.activeElement).toBe(el('繰り返しの回数'))
+
+      await fireEvent.click(q().getByRole('radio', { name: '終了日' }))
+      await save()
+      expect(el('繰り返しの終了日').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('繰り返しの終了日'))).toBe('繰り返しの終了日を正しく入力してください。')
+      expect(el('繰り返しの回数').getAttribute('aria-invalid')).toBe('false')
+      expect(document.activeElement).toBe(el('繰り返しの終了日'))
+    })
+
+    it('サーバーが返す終了条件の誤りは各ラジオに付ける', async () => {
+      serverError({ 'repeat.endType': '終了条件を正しく選んでください。' })
+      await openWithTitle()
+      await fireEvent.update(el('繰り返し'), 'daily')
+      await save()
+      await q().findByText('終了条件を正しく選んでください。')
+      const radios = q().getAllByRole('radio')
+      expect(radios).toHaveLength(3)
+      for (const r of radios) {
+        expect(r.getAttribute('aria-invalid')).toBe('true')
+        expect(described(r)).toBe('終了条件を正しく選んでください。')
+      }
+      expect(described(el('繰り返しの終了日'))).toBeNull()
+      expect(document.activeElement).toBe(radios[0])
+    })
+
+    it('サーバーが返す repeat の誤りは繰り返しの選択欄に付け、その欄へ入力位置を移す', async () => {
+      serverError({ repeat: '繰り返しの指定が正しくありません。' })
+      await openWithTitle()
+      await save()
+      await q().findByText('繰り返しの指定が正しくありません。')
+      expect(el('繰り返し').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('繰り返し'))).toBe('繰り返しの指定が正しくありません。')
+      expect(document.activeElement).toBe(el('繰り返し'))
+    })
+
+    it('カテゴリ・説明の誤りを欄に結び付け、直して保存すると外す', async () => {
+      serverError({
+        start: '開始日時を正しく入力してください。',
+        categoryId: 'カテゴリが見つかりません。',
+        description: '説明は2000文字以内で入力してください。',
+      })
+      await openWithTitle()
+      await save()
+      await q().findByText('カテゴリが見つかりません。')
+      // サーバーの誤りは形式が正しい入力に返るため、日付・時刻の両方に付く
+      expect(el('開始日').getAttribute('aria-invalid')).toBe('true')
+      expect(el('開始時刻').getAttribute('aria-invalid')).toBe('true')
+      expect(el('カテゴリ').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('カテゴリ'))).toBe('カテゴリが見つかりません。')
+      expect(el('説明').getAttribute('aria-invalid')).toBe('true')
+      expect(described(el('説明'))).toBe('説明は2000文字以内で入力してください。')
+      expect(document.activeElement).toBe(el('開始日'))
+
+      onPost = () => json({ error: { code: 'internal_error', message: 'x' } }, 500)
+      await save()
+      await q().findByText('保存できませんでした。時間をおいて再度保存してください。')
+      for (const label of ['カテゴリ', '説明', '開始日', '開始時刻']) {
+        expect(el(label).getAttribute('aria-invalid')).toBe('false')
+        expect(el(label).hasAttribute('aria-describedby')).toBe(false)
+      }
+    })
+  })
+
   it('保存中は「保存中…」で押せず、二重に送らない', async () => {
     let finish!: (r: Response) => void
     onPost = () => new Promise<Response>((r) => (finish = r))
