@@ -80,5 +80,11 @@ export function useEventDetail(events: Ref<CalendarEvent[]>, fetchCount: Ref<num
 
   onScopeDispose(cancelCheck)
 
-  return { selected, deleted, open, close }
+  /** 削除の送信で、予定が既に無いと分かったとき（404） */
+  function markDeleted() {
+    cancelCheck()
+    if (selected.value) deleted.value = true
+  }
+
+  return { selected, deleted, open, close, markDeleted }
 }

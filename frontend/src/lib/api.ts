@@ -126,6 +126,21 @@ export function createEvent(input: EventInput) {
 }
 
 /**
+ * 予定をゴミ箱へ移す。occurrence（回の originalStart）を指定すると「この予定のみ」、
+ * 指定しなければ予定（繰り返し予定は全体）の削除。成功は 204（本文なし）。予定や回が無ければ 404 の ApiError
+ */
+export async function deleteEvent(id: number, occurrence?: string | null): Promise<void> {
+  const q = occurrence == null ? '' : `?occurrence=${encodeURIComponent(occurrence)}`
+  let res: Response
+  try {
+    res = await fetch(`/api/events/${id}${q}`, { method: 'DELETE', headers: { Accept: 'application/json' } })
+  } catch {
+    throw new ApiError('接続できませんでした')
+  }
+  if (!res.ok) throw await toApiError(res)
+}
+
+/**
  * 予定を変更する。occurrence（回の originalStart）を指定すると「この予定のみ」の変更で、input に repeat を含めない。
  * 指定しなければ予定（繰り返し予定は「すべての予定」）の変更。予定や回が無ければ 404 の ApiError
  */

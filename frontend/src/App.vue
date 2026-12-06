@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import CalendarHeader from '@/components/CalendarHeader.vue'
+import DeleteEventDialog from '@/components/DeleteEventDialog.vue'
 import EventDetail from '@/components/EventDetail.vue'
 import EventForm from '@/components/EventForm.vue'
 import MonthGrid from '@/components/MonthGrid.vue'
@@ -99,9 +100,38 @@ function onScopeNext(scope: 'occurrence' | 'all', target: CalendarEvent) {
   scopeOpen.value = false
   openEdit({ scope, event: target })
 }
-// MDL-03 の間に予定の削除が分かったら、MDL-03 を閉じて予定詳細の「この予定は削除されました」を見せる
+// 予定詳細の「削除」（画面設計書 第7.3節 MDL-05）
+// 削除する対象は開いた時点の予定に固定する（確認中に定期更新で詳細の予定が差し替わっても、確認した対象を送る）
+const deleteTarget = ref<CalendarEvent | null>(null)
+const deleteOpen = computed(() => deleteTarget.value != null)
+const deleteDialogRef = ref<InstanceType<typeof DeleteEventDialog> | null>(null)
+function startDelete() {
+  deleteTarget.value = detail.selected.value
+}
+async function cancelDelete() {
+  deleteTarget.value = null
+  await nextTick()
+  detailRef.value?.focusDelete()
+}
+/** 削除に成功したら、MDL-05 と予定詳細を閉じてカレンダーへ反映する */
+async function onDeleted() {
+  deleteTarget.value = null
+  await closeEvent()
+  await reloadAfterSave()
+}
+/** 予定が既に無かった（404）。MDL-05 を閉じて予定詳細の「この予定は削除されました」を見せ、一覧を取り直す */
+async function onDeleteMissing() {
+  detail.markDeleted()
+  await cancelDelete()
+  await reloadAfterSave()
+}
+
+// MDL-03・MDL-05 の間に予定の削除が分かったら、閉じて予定詳細の「この予定は削除されました」を見せる。
+// 削除の送信中は自分の削除による可能性があるため閉じない（結果は送信の応答で扱う）
 watch(detail.deleted, (deleted) => {
-  if (deleted && scopeOpen.value) void cancelScope()
+  if (!deleted) return
+  if (scopeOpen.value) void cancelScope()
+  if (deleteOpen.value && !deleteDialogRef.value?.isSending()) void cancelDelete()
 })
 /** 編集モーダルを開き、予定詳細は閉じる。閉じた後は詳細を開く前の要素へ入力位置を戻す（returnFocus は変えない） */
 function openEdit(target: EditTarget) {
@@ -185,9 +215,19 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
       :color="colorOf(detail.selected.value)"
       ref="detailRef"
       :deleted="detail.deleted.value"
-      :covered="scopeOpen"
+      :covered="scopeOpen || deleteOpen"
       @close="closeEvent"
       @edit="startEdit"
+      @delete="startDelete"
+    />
+    <DeleteEventDialog
+      v-if="deleteTarget && detail.selected.value"
+      ref="deleteDialogRef"
+      :event="deleteTarget"
+      :already-deleted="detail.deleted.value"
+      @cancel="cancelDelete"
+      @deleted="onDeleted"
+      @missing="onDeleteMissing"
     />
     <RepeatScopeDialog
       v-if="scopeOpen && detail.selected.value"
