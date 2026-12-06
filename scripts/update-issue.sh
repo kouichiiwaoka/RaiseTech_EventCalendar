@@ -8,14 +8,16 @@
 #       見出し「## <見出し>」の範囲の最後のチェックリスト項目の次に「- [ ] <文言>」を追記する
 #   scripts/update-issue.sh comment  <Issue番号> <本文のファイル | ->
 #       コメントを追加する（- は標準入力）
+#   scripts/update-issue.sh comment-check <Issue番号> <本文のファイル> <項目の文言> [見出し（既定: 進み具合）]
+#       項目が見つかることを確かめてから、コメントを追加し、その項目にチェックを付ける
 set -euo pipefail
 
 usage() {
-  sed -n '2,10p' "$0" >&2
+  sed -n '2,12p' "$0" >&2
   exit 64
 }
 
-[ "$#" -ge 3 ] && [ "$#" -le 4 ] || usage
+[ "$#" -ge 3 ] && [ "$#" -le 5 ] || usage
 action=$1
 issue=$2
 text=$3
@@ -69,12 +71,31 @@ edit_body() {
 }
 
 case "$action" in
+  comment-check)
+    [ "$#" -ge 4 ] || usage
+    file=$text
+    if [ ! -f "$file" ]; then
+      echo "ファイルがありません: $file" >&2
+      exit 64
+    fi
+    text=$4
+    case "$text" in
+      *$'\n'*|*$'\r'*) echo "文言に改行は使えません" >&2; exit 64 ;;
+    esac
+    # 先に項目を探す（見つからなければコメントも送らない）
+    edit_body check "${5:-進み具合}"
+    gh issue comment "$issue" --body-file "$file"
+    printf '%s' "$out" | gh issue edit "$issue" --body-file -
+    echo "#$issue の「$text」にチェックを付けました"
+    ;;
   check)
+    [ "$#" -le 4 ] || usage
     edit_body check "${4:-進み具合}"
     printf '%s' "$out" | gh issue edit "$issue" --body-file -
     echo "#$issue の「$text」にチェックを付けました"
     ;;
   add-item)
+    [ "$#" -le 4 ] || usage
     edit_body add "${4:-作業の順番}"
     printf '%s' "$out" | gh issue edit "$issue" --body-file -
     echo "#$issue に「$text」を追記しました"

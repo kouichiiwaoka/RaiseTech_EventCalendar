@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import CalendarHeader from '@/components/CalendarHeader.vue'
+import CategoryManager from '@/components/CategoryManager.vue'
 import DeleteEventDialog from '@/components/DeleteEventDialog.vue'
 import EventDetail from '@/components/EventDetail.vue'
 import EventForm from '@/components/EventForm.vue'
@@ -10,7 +11,7 @@ import TimeGrid from '@/components/TimeGrid.vue'
 import { useCalendarView } from '@/composables/useCalendarView'
 import { useEventDetail } from '@/composables/useEventDetail'
 import { useEvents } from '@/composables/useEvents'
-import type { CalendarEvent } from '@/lib/api'
+import type { CalendarEvent, Category } from '@/lib/api'
 import { displayColor } from '@/lib/categoryColor'
 import { addDays, diffDays, toIsoDate, visibleRange, type CalendarDate } from '@/lib/date'
 import { eventSpan } from '@/lib/eventLayout'
@@ -156,7 +157,33 @@ async function onSaved() {
   await reloadAfterSave()
 }
 
-const modalOpen = computed(() => detail.selected.value != null || addForm.value != null)
+// カテゴリ管理（画面設計書 第8章 MDL-06）。成功したら一覧をその場で置き換え、続けて予定とカテゴリを取り直す
+// （カレンダーの色と予定の追加・編集の選択肢は categories から求めるため、ここで反映される）
+const categoryOpen = ref(false)
+function openCategories() {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  categoryOpen.value = true
+}
+async function closeCategories() {
+  categoryOpen.value = false
+  await restoreFocus()
+}
+function onCategoryAdded(c: Category) {
+  categories.value = [...categories.value, c]
+  void reloadAfterSave()
+}
+function onCategoryUpdated(c: Category) {
+  categories.value = categories.value.map((x) => (x.id === c.id ? c : x))
+  void reloadAfterSave()
+}
+function onCategoryDeleted(id: number) {
+  categories.value = categories.value.filter((x) => x.id !== id)
+  // 予定はカテゴリ未設定になる（取り直すまでの間も灰色で表示する）
+  events.value = events.value.map((ev) => (ev.categoryId === id ? { ...ev, categoryId: null } : ev))
+  void reloadAfterSave()
+}
+
+const modalOpen = computed(() => detail.selected.value != null || addForm.value != null || categoryOpen.value)
 </script>
 
 <template>
@@ -169,7 +196,9 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
         @today="goToday"
         @prev="goPrev"
         @next="goNext"
+        :categories-ready="status === 'ready'"
         @change-view="setView"
+        @categories="openCategories"
         @add="openAdd"
       />
       <div v-if="status === 'ready' && refreshError" class="refresh-error" role="status">
@@ -234,6 +263,15 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
       :event="detail.selected.value"
       @cancel="cancelScope"
       @next="onScopeNext"
+    />
+    <CategoryManager
+      v-if="categoryOpen"
+      :categories="categories"
+      @close="closeCategories"
+      @added="onCategoryAdded"
+      @updated="onCategoryUpdated"
+      @deleted="onCategoryDeleted"
+      @missing="reloadAfterSave"
     />
     <EventForm
       v-if="addForm"

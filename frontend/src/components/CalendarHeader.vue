@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { ViewType } from '@/lib/date'
 
-defineProps<{ view: ViewType; periodLabel: string }>()
+// categoriesReady: カテゴリを取得できている（取得前・失敗中は「カテゴリ」を押せない）
+defineProps<{ view: ViewType; periodLabel: string; categoriesReady?: boolean }>()
 const emit = defineEmits<{
   today: []
   prev: []
   next: []
   changeView: [view: ViewType]
+  categories: []
   add: []
 }>()
 
@@ -37,6 +39,7 @@ const views: { value: ViewType; label: string }[] = [
         {{ v.label }}
       </button>
     </div>
+    <button type="button" class="categories" :disabled="!categoriesReady" @click="emit('categories')">カテゴリ</button>
     <button type="button" class="add" @click="emit('add')">＋予定を追加</button>
   </header>
 </template>
@@ -69,8 +72,15 @@ button {
   display: flex;
   margin-left: auto;
 }
-.add {
+.categories {
   margin-left: 16px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.add {
+  margin-left: 8px;
   border-color: #1565c0;
   background: #1565c0;
   color: #fff;
