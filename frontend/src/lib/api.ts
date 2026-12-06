@@ -120,6 +120,35 @@ async function sendJson<T>(method: string, path: string, body: unknown): Promise
   }
 }
 
+/** カテゴリの追加・変更で送る項目（名前と色の両方） */
+export type CategoryInput = { name: string; color: string }
+
+/** カテゴリを追加する。入力の誤りは 400、同じ名前は 409 の ApiError（fields 付き） */
+export function createCategory(input: CategoryInput) {
+  return sendJson<Category>('POST', '/api/categories', input)
+}
+
+/** カテゴリを変更する。カテゴリが無ければ 404 の ApiError */
+export function updateCategory(id: number, input: CategoryInput) {
+  return sendJson<Category>('PUT', `/api/categories/${id}`, input)
+}
+
+/** カテゴリを削除する。予定はカテゴリ未設定になる。成功は 204。カテゴリが無ければ 404 の ApiError */
+export async function deleteCategory(id: number): Promise<void> {
+  let res: Response
+  try {
+    res = await fetch(`/api/categories/${id}`, { method: 'DELETE', headers: { Accept: 'application/json' } })
+  } catch {
+    throw new ApiError('接続できませんでした')
+  }
+  if (!res.ok) throw await toApiError(res)
+}
+
+/** 削除で影響する予定の件数（ゴミ箱の予定を除く） */
+export function fetchCategoryUsage(id: number, signal?: AbortSignal) {
+  return getJson<{ eventCount: number }>(`/api/categories/${id}/usage`, signal)
+}
+
 /** 予定を追加する。入力の誤りは 400 の ApiError（fields 付き） */
 export function createEvent(input: EventInput) {
   return sendJson<CalendarEvent>('POST', '/api/events', input)
