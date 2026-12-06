@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useEscape } from '@/composables/useEscape'
 import type { CalendarEvent } from '@/lib/api'
 import { formatEventWhen, formatRepeat } from '@/lib/eventDetail'
 
@@ -11,17 +12,18 @@ const props = defineProps<{
   color: string
   /** 開いている間に予定が削除されたことが分かった */
   deleted: boolean
+  /** 上に対象範囲の選択（MDL-03）が重なっている。重なっている間は操作できなくする */
+  covered?: boolean
 }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; edit: [] }>()
 
 const when = computed(() => formatEventWhen(props.event))
 const repeat = computed(() => formatRepeat(props.event))
 
 const closeButton = ref<HTMLButtonElement | null>(null)
-function onKeydown(e: KeyboardEvent) {
-  // 日本語入力の確定・取り消しに使う Esc では閉じない
-  if (e.key === 'Escape' && !e.isComposing) emit('close')
-}
+const editButton = ref<HTMLButtonElement | null>(null)
+// 上に対象範囲の選択（MDL-03）が重なっている間は、Esc・外側のクリックで閉じない
+const { isTop } = useEscape(() => emit('close'))
 
 // 外側で押し始めて外側で離した場合だけ閉じる（ダイアログ内で文字を選びながら外へ出た場合は閉じない）
 let pressedOnOverlay = false
@@ -29,19 +31,28 @@ function onOverlayMousedown(e: MouseEvent) {
   pressedOnOverlay = e.target === e.currentTarget
 }
 function onOverlayClick(e: MouseEvent) {
-  if (pressedOnOverlay && e.target === e.currentTarget) emit('close')
+  if (pressedOnOverlay && e.target === e.currentTarget && isTop()) emit('close')
   pressedOnOverlay = false
 }
-onMounted(() => {
-  closeButton.value?.focus()
-  document.addEventListener('keydown', onKeydown)
-})
-onUnmounted(() => document.removeEventListener('keydown', onKeydown))
+onMounted(() => closeButton.value?.focus())
+
+/** 対象範囲の選択から戻ったとき、「編集」へ入力位置を戻す（削除されて押せない場合は「×」へ） */
+function focusEdit() {
+  if (editButton.value && !editButton.value.disabled) editButton.value.focus()
+  else closeButton.value?.focus()
+}
+defineExpose({ focusEdit })
 </script>
 
 <template>
   <div class="overlay" data-testid="modal-overlay" @mousedown="onOverlayMousedown" @click="onOverlayClick">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="event-detail-title">
+    <div
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="event-detail-title"
+      :inert="covered || undefined"
+    >
       <div class="title-row">
         <h2 id="event-detail-title">{{ event.title }}</h2>
         <button ref="closeButton" type="button" class="close" aria-label="閉じる" @click="emit('close')">×</button>
@@ -65,8 +76,8 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
         </template>
       </dl>
       <div class="actions">
-        <!-- 押した後の画面（MDL-02・MDL-03・MDL-05）は次の段階で実装する -->
-        <button type="button" :disabled="deleted">編集</button>
+        <!-- 「削除」を押した後の画面（MDL-05）は次の段階で実装する -->
+        <button ref="editButton" type="button" :disabled="deleted" @click="emit('edit')">編集</button>
         <button type="button" :disabled="deleted">削除</button>
       </div>
     </div>

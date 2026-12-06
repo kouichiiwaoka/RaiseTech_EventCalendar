@@ -2,7 +2,7 @@
 // 入力のルールは機能仕様書 第2.1・2.2節、文言は backend/README.md「エラーの応答」に揃える。
 // 日付・時刻は入力欄の文字列（"2026-12-03"・"10:00"）のまま持ち、日本時間として扱う。
 
-import type { EventInput, Repeat } from '@/lib/api'
+import type { CalendarEvent, EventInput, Repeat } from '@/lib/api'
 import {
   addDays,
   dayOfWeek,
@@ -42,6 +42,12 @@ export type EventForm = {
   categoryId: number | null
   description: string
 }
+
+/**
+ * 編集する予定と範囲。single は単発の予定、occurrence は「この予定のみ」（event は回）、
+ * all は「すべての予定」（event は GET /api/events/{id} の元の予定）
+ */
+export type EditTarget = { scope: 'single' | 'occurrence' | 'all'; event: CalendarEvent }
 
 /** 入力の誤り。キーはAPIの fields と同じ（title・start・end・repeat.count など） */
 export type FormErrors = Record<string, string>
@@ -289,6 +295,66 @@ export function validateForm(form: EventForm): FormErrors {
 /** 誤りのうち、画面で最初に並ぶ欄 */
 export function firstErrorField(errors: FormErrors): string | null {
   return FIELD_ORDER.find((k) => k in errors) ?? Object.keys(errors)[0] ?? null
+}
+
+/**
+ * 登録済みの予定を編集の初期値にする（画面設計書 第6.1節）。
+ * APIの日時は日本時間（+09:00）で返るため、文字列から日付と時刻を切り出す。
+ * withRepeat が false（「この予定のみ」の編集）なら繰り返しを「なし」として読む（繰り返しの欄を検証しないため）。
+ */
+export function eventToForm(ev: CalendarEvent, withRepeat = true): EventForm {
+  const startDate = ev.start.slice(0, 10)
+  const repeat = withRepeat ? (ev.repeat ?? null) : null
+  return {
+    title: ev.title,
+    allDay: ev.allDay,
+    startDate,
+    startTime: ev.allDay ? '' : ev.start.slice(11, 16),
+    endDate: ev.end.slice(0, 10),
+    endTime: ev.allDay ? '' : ev.end.slice(11, 16),
+    repeatType: repeat?.type ?? 'none',
+    weekdays:
+      repeat?.type === 'weekly' && repeat.weekdays
+        ? WEEKDAY_CODES.filter((c) => repeat.weekdays!.includes(c))
+        : [WEEKDAY_CODES[dayOfWeek(parseIsoDate(startDate))]!],
+    endType: repeat?.endType ?? 'none',
+    until: repeat?.until ?? '',
+    count: repeat?.count ?? '',
+    categoryId: ev.categoryId,
+    description: ev.description ?? '',
+  }
+}
+
+/**
+ * 「すべての予定」の保存の前に、1回分の変更の破棄の確認（MDL-04）が要るか。
+ * 元が繰り返し予定で、繰り返し規則・開始日時・終日の有無のいずれかを変えた場合（APIが1回分の変更を破棄する条件）。
+ * 送る本文の形に揃えて比べる。original は GET /api/events/{id} の予定（初回の日時と規則）。
+ * APIは時刻付きの日時を toEventInput と同じ形（"2026-12-07T09:00:00+09:00"）で返す前提で、文字列のまま比べる
+ */
+export function needsDiscardConfirm(original: CalendarEvent, form: EventForm): boolean {
+  if (!original.repeat) return false
+  const next = toEventInput(form)
+  return (
+    next.allDay !== original.allDay ||
+    next.start !== original.start ||
+    JSON.stringify(next.repeat) !== JSON.stringify(normalizeRepeat(original.repeat))
+  )
+}
+
+function normalizeRepeat(r: Repeat): Repeat {
+  return {
+    type: r.type,
+    weekdays: r.type === 'weekly' ? WEEKDAY_CODES.filter((c) => r.weekdays?.includes(c)) : null,
+    endType: r.endType,
+    until: r.endType === 'until' ? r.until : null,
+    count: r.endType === 'count' ? r.count : null,
+  }
+}
+
+/** 「この予定のみ」の変更で送る本文（repeat を含めない） */
+export function toOccurrenceInput(form: EventForm): Omit<EventInput, 'repeat'> {
+  const { repeat: _omit, ...rest } = toEventInput(form)
+  return rest
 }
 
 /** APIへ送る本文にする。検証を通った入力に使う */

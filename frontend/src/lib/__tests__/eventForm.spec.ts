@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import type { CalendarEvent } from '../api'
 import {
   changeAllDay,
   changeStart,
   allDayFormOn,
+  eventToForm,
+  needsDiscardConfirm,
+  toOccurrenceInput,
   firstErrorField,
   formAtMinute,
   formOnDate,
@@ -212,5 +216,91 @@ describe('空いている日付・時間帯を選んだときの初期値', () =
     expect([f.allDay, f.startDate, f.endDate]).toEqual([true, '2026-12-05', '2026-12-05'])
     expect(f.weekdays).toEqual(['SA'])
     expect(toEventInput({ ...f, title: '休暇' })).toMatchObject({ allDay: true, start: '2026-12-05', end: '2026-12-05' })
+  })
+})
+
+describe('編集の初期値と、1回分の変更の破棄の確認（#52）', () => {
+  const base: CalendarEvent = {
+    id: 3,
+    originalStart: null,
+    title: '定例',
+    description: null,
+    allDay: false,
+    start: '2026-12-07T09:00:00+09:00',
+    end: '2026-12-07T09:30:00+09:00',
+    categoryId: 1,
+    repeat: { type: 'weekly', weekdays: ['MO', 'WE'], endType: 'count', until: null, count: 10 },
+  }
+
+  it('時刻付きの予定の日付・時刻と繰り返しを入れる。説明 null は空', () => {
+    expect(eventToForm(base)).toEqual({
+      title: '定例',
+      allDay: false,
+      startDate: '2026-12-07',
+      startTime: '09:00',
+      endDate: '2026-12-07',
+      endTime: '09:30',
+      repeatType: 'weekly',
+      weekdays: ['MO', 'WE'],
+      endType: 'count',
+      until: '',
+      count: 10,
+      categoryId: 1,
+      description: '',
+    })
+  })
+
+  it('終日・複数日、終了日の繰り返し、繰り返しなし', () => {
+    const f = eventToForm({
+      ...base,
+      allDay: true,
+      start: '2026-12-31',
+      end: '2027-01-02',
+      description: 'メモ',
+      repeat: { type: 'monthly', weekdays: null, endType: 'until', until: '2027-06-30', count: null },
+    })
+    expect(f).toMatchObject({ allDay: true, startDate: '2026-12-31', startTime: '', endDate: '2027-01-02', endTime: '' })
+    expect(f).toMatchObject({ repeatType: 'monthly', endType: 'until', until: '2027-06-30', count: '', description: 'メモ' })
+    expect(f.weekdays).toEqual(['TH'])
+    expect(eventToForm({ ...base, repeat: null })).toMatchObject({ repeatType: 'none', endType: 'none', weekdays: ['MO'] })
+  })
+
+  it('「この予定のみ」では繰り返しを「なし」として読み、別の曜日へ移しても検証で止まらない。送る本文に repeat を含めない', () => {
+    const f = eventToForm({ ...base, originalStart: base.start }, false)
+    expect(f.repeatType).toBe('none')
+    const moved = changeStart(f, '2026-12-10', '09:00')
+    expect(validateForm(moved)).toEqual({})
+    expect(toOccurrenceInput(moved)).toEqual({
+      title: '定例',
+      description: null,
+      allDay: false,
+      start: '2026-12-10T09:00:00+09:00',
+      end: '2026-12-10T09:30:00+09:00',
+      categoryId: 1,
+    })
+  })
+
+  it('何も変えない・タイトルや終了だけ変えた場合は確認しない', () => {
+    const f = eventToForm(base)
+    expect(needsDiscardConfirm(base, f)).toBe(false)
+    expect(needsDiscardConfirm(base, { ...f, count: '10' })).toBe(false)
+    expect(needsDiscardConfirm(base, { ...f, title: '別名', description: 'x', categoryId: null, endTime: '10:00' })).toBe(false)
+  })
+
+  it('開始日・開始時刻・終日・繰り返しの種類・曜日・終了条件を変えた場合は確認する', () => {
+    const f = eventToForm(base)
+    expect(needsDiscardConfirm(base, changeStart(f, '2026-12-14', '09:00'))).toBe(true)
+    expect(needsDiscardConfirm(base, changeStart(f, '2026-12-07', '09:30'))).toBe(true)
+    expect(needsDiscardConfirm(base, { ...f, allDay: true })).toBe(true)
+    expect(needsDiscardConfirm(base, { ...f, repeatType: 'daily' })).toBe(true)
+    expect(needsDiscardConfirm(base, { ...f, repeatType: 'none' })).toBe(true)
+    expect(needsDiscardConfirm(base, { ...f, weekdays: ['MO'] })).toBe(true)
+    expect(needsDiscardConfirm(base, { ...f, count: 11 })).toBe(true)
+    expect(needsDiscardConfirm(base, { ...f, endType: 'none' })).toBe(true)
+  })
+
+  it('元が繰り返し予定でなければ、繰り返しを付けても確認しない', () => {
+    const single = { ...base, repeat: null }
+    expect(needsDiscardConfirm(single, { ...eventToForm(single), repeatType: 'daily' })).toBe(false)
   })
 })

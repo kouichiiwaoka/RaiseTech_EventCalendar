@@ -67,6 +67,8 @@ TEST_BACKEND_ENV_LINE = '  . ./.env >/dev/null 2>&1 || fail ".env の読み込�
 TEST_BACKEND_PACKAGE = re.compile(r"^\./([A-Za-z0-9_]+/)*([A-Za-z0-9_]+/?|\.\.\.)?$")
 TEST_BACKEND_RUN = re.compile(r"^[A-Za-z0-9_^$|]+$")
 GLOB_OR_EXPANSION = re.compile(r"[$*?\[{~\\]")
+# リポジトリのルート（.claude/hooks/ の2つ上）。この中のファイルはシェルから書き換えず、Edit・Write で編集する（CLAUDE.md）
+REPO_ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
 def read_script(path):
@@ -81,9 +83,33 @@ def read_script(path):
 
 
 class Checker:
-    def __init__(self):
+    def __init__(self, cwd=None):
         self.denies = []
         self.asks = []
+        # 相対パスを解決する基準（Bash の作業ディレクトリ）。分からなければリポジトリのルート
+        self.cwd = cwd or REPO_ROOT
+
+    def in_repo(self, target):
+        """書き込み先がリポジトリの中か。変数・展開を含む先は判断できないため中とみなす。"""
+        if target in {"/dev/null", "/dev/stdout", "/dev/stderr"} or re.fullmatch(r"-|\d+", target or ""):
+            return False
+        if not target or GLOB_OR_EXPANSION.search(target):
+            return True
+        path = os.path.realpath(os.path.join(self.cwd, target))
+        return path == REPO_ROOT or path.startswith(REPO_ROOT + os.sep)
+
+    def check_repo_write(self, cmd, args, redirects):
+        """リポジトリのファイルをシェル（リダイレクト・tee・sed -i など）で書き換える操作は確認にする。一時ディレクトリは対象外。"""
+        targets = [t for op, t in redirects if ">" in op and not op.endswith("&")]
+        if cmd == "tee":
+            targets += [a for a in args if not a.startswith("-")]
+        in_place = (cmd in {"sed", "gsed"} and any(a == "-i" or a.startswith("-i") or a.startswith("--in-place") for a in args)) or (
+            cmd == "perl" and any(re.match(r"^-[a-zA-Z]*i", a) for a in args)
+        )
+        if in_place:
+            targets += [a for a in args if not a.startswith("-")][1:]
+        if any(self.in_repo(t) for t in targets):
+            self.ask("リポジトリのファイルをシェルで書き換える操作は確認が必要（編集は Edit・Write で行う。CLAUDE.md「ファイルの編集」）")
 
     def deny(self, reason):
         if reason not in self.denies:
@@ -290,11 +316,13 @@ class Checker:
                 if op.endswith(">") and not op.endswith(">>") and target and os.path.isfile(target):
                     self.deny("リダイレクトによる既存ファイルの内容消去は禁止")
         if not tokens:
+            self.check_repo_write("", [], redirects)
             return
         first = tokens[0]
         cmd = os.path.basename(first)
         args = tokens[1:]
         herestrings = [t for op, t in redirects if op == "<<<"]
+        self.check_repo_write(cmd, args, redirects)
 
         if GLOB_OR_EXPANSION.search(first):
             self.ask("変数・展開・グロブで組み立てたコマンド名は確認が必要")
@@ -724,7 +752,8 @@ def main():
         if not isinstance(command, str):
             emit("ask", ["コマンドを取得できないため確認が必要"])
             return 0
-        checker = Checker()
+        cwd = payload.get("cwd")
+        checker = Checker(cwd if isinstance(cwd, str) and os.path.isdir(cwd) else None)
         checker.check_command(command)
     except Exception as exc:  # 想定外の失敗では素通りさせない
         emit("ask", [f"フックの判定に失敗したため確認が必要（{type(exc).__name__}）"])

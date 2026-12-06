@@ -124,3 +124,12 @@ async function sendJson<T>(method: string, path: string, body: unknown): Promise
 export function createEvent(input: EventInput) {
   return sendJson<CalendarEvent>('POST', '/api/events', input)
 }
+
+/**
+ * 予定を変更する。occurrence（回の originalStart）を指定すると「この予定のみ」の変更で、input に repeat を含めない。
+ * 指定しなければ予定（繰り返し予定は「すべての予定」）の変更。予定や回が無ければ 404 の ApiError
+ */
+export function updateEvent(id: number, input: EventInput | Omit<EventInput, 'repeat'>, occurrence?: string | null) {
+  const q = occurrence == null ? '' : `?occurrence=${encodeURIComponent(occurrence)}`
+  return sendJson<CalendarEvent>('PUT', `/api/events/${id}${q}`, input)
+}

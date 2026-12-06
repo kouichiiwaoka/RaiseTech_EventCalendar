@@ -7,7 +7,7 @@ description: event_calendar（RaiseTech_EventCalendar）で実装・修正に着
 
 リポジトリルートのCLAUDE.mdと `運用/Git運用.md` を読み、Issue・ブランチ・未コミット変更を確認する。既存作業を保全し、作業場所・送信・Git操作の制約を守る。文書編集は `/edit-project-docs` に従う。
 
-ソース・文書の編集はEdit・Writeツールで行う。ヒアドキュメント・`sed -i`・pythonなどのスクリプトで書き換えない（差分を確かめにくく、フックにも止められるため）。`npm run lint` は自動で書き換えるため、実行後に `git diff` で意図しない変更が無いか確かめる。
+ファイルの編集は [CLAUDE.md](../../../CLAUDE.md) の「ファイルの編集」に従う。
 
 Issueの「進み具合」のチェック・コメントの追加・親Issueのチェックリストへの追記は [scripts/update-issue.sh](../../../scripts/update-issue.sh) で行う。
 
