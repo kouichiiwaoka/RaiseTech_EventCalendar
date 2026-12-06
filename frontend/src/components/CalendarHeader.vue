@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ViewType } from '@/lib/date'
 
-// categoriesReady: カテゴリを取得できている（取得前・失敗中は「カテゴリ」を押せない）
+// categoriesReady: カテゴリを取得できている（取得前・失敗中は「カテゴリ」「ゴミ箱」を押せない。ゴミ箱の行の色にカテゴリを使う）
 defineProps<{ view: ViewType; periodLabel: string; categoriesReady?: boolean }>()
 const emit = defineEmits<{
   today: []
@@ -9,6 +9,7 @@ const emit = defineEmits<{
   next: []
   changeView: [view: ViewType]
   categories: []
+  trash: []
   add: []
 }>()
 
@@ -40,6 +41,7 @@ const views: { value: ViewType; label: string }[] = [
       </button>
     </div>
     <button type="button" class="categories" :disabled="!categoriesReady" @click="emit('categories')">カテゴリ</button>
+    <button type="button" class="trash" :disabled="!categoriesReady" @click="emit('trash')">ゴミ箱</button>
     <button type="button" class="add" @click="emit('add')">＋予定を追加</button>
   </header>
 </template>
@@ -74,6 +76,9 @@ button {
 }
 .categories {
   margin-left: 16px;
+}
+.trash {
+  margin-left: 8px;
 }
 button:disabled {
   opacity: 0.6;

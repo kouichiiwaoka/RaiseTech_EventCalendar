@@ -8,6 +8,7 @@ import EventForm from '@/components/EventForm.vue'
 import MonthGrid from '@/components/MonthGrid.vue'
 import RepeatScopeDialog from '@/components/RepeatScopeDialog.vue'
 import TimeGrid from '@/components/TimeGrid.vue'
+import TrashManager from '@/components/TrashManager.vue'
 import { useCalendarView } from '@/composables/useCalendarView'
 import { useEventDetail } from '@/composables/useEventDetail'
 import { useEvents } from '@/composables/useEvents'
@@ -183,7 +184,20 @@ function onCategoryDeleted(id: number) {
   void reloadAfterSave()
 }
 
-const modalOpen = computed(() => detail.selected.value != null || addForm.value != null || categoryOpen.value)
+// ゴミ箱（画面設計書 第9章 MDL-08）。復元・対象が無かったときは、カレンダーの予定を取り直す
+const trashOpen = ref(false)
+function openTrash() {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  trashOpen.value = true
+}
+async function closeTrash() {
+  trashOpen.value = false
+  await restoreFocus()
+}
+
+const modalOpen = computed(
+  () => detail.selected.value != null || addForm.value != null || categoryOpen.value || trashOpen.value,
+)
 </script>
 
 <template>
@@ -199,6 +213,7 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
         :categories-ready="status === 'ready'"
         @change-view="setView"
         @categories="openCategories"
+        @trash="openTrash"
         @add="openAdd"
       />
       <div v-if="status === 'ready' && refreshError" class="refresh-error" role="status">
@@ -271,6 +286,14 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
       @added="onCategoryAdded"
       @updated="onCategoryUpdated"
       @deleted="onCategoryDeleted"
+      @missing="reloadAfterSave"
+    />
+    <TrashManager
+      v-if="trashOpen"
+      :categories="categories"
+      :today="today"
+      @close="closeTrash"
+      @restored="reloadAfterSave"
       @missing="reloadAfterSave"
     />
     <EventForm

@@ -92,9 +92,37 @@ export function fetchEvent(id: number, signal?: AbortSignal) {
   return getJson<CalendarEvent>(`/api/events/${id}`, signal)
 }
 
-/** ゴミ箱の予定と回 */
+/** ゴミ箱の項目。繰り返し全体は originalStart が null で repeat を持ち、「この予定のみ」で削除した回は originalStart を持つ */
+export type TrashItem = CalendarEvent & {
+  /** 削除日時（"2026-12-01T10:00:00+09:00"） */
+  deletedAt: string
+  /** 完全に削除される日（"2026-12-31"） */
+  purgeOn: string
+}
+
+/** ゴミ箱の予定と回（削除日時の新しい順） */
 export function fetchTrash(signal?: AbortSignal) {
-  return getJson<CalendarEvent[]>('/api/trash', signal)
+  return getJson<TrashItem[]>('/api/trash', signal)
+}
+
+/**
+ * ゴミ箱の予定を元に戻す。occurrence（回の originalStart）を指定すると「この予定のみ」で削除した回を戻す。
+ * ゴミ箱に無ければ 404 の ApiError
+ */
+export async function restoreEvent(id: number, occurrence?: string | null): Promise<CalendarEvent> {
+  const q = occurrence == null ? '' : `?occurrence=${encodeURIComponent(occurrence)}`
+  let res: Response
+  try {
+    res = await fetch(`/api/events/${id}/restore${q}`, { method: 'POST', headers: { Accept: 'application/json' } })
+  } catch {
+    throw new ApiError('接続できませんでした')
+  }
+  if (!res.ok) throw await toApiError(res)
+  try {
+    return (await res.json()) as CalendarEvent
+  } catch {
+    throw new ApiError('応答を読めませんでした', res.status)
+  }
 }
 
 export function fetchCategories(signal?: AbortSignal) {
