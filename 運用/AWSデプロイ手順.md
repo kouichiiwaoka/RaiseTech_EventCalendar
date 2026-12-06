@@ -4,7 +4,18 @@
 
 ## 現在作成済みのもの
 
-`infra/terraform/`にはプロバイダの設定だけがあり、AWS上のリソースはまだ作らない。`plan`は「No changes」になる。
+2026年12月7日に`network.tf`のネットワークを作成した（#71）。どれも無料のリソースで、月額は0USD。
+
+| リソース | 内容 |
+|---|---|
+| VPC | `10.20.0.0/16`。DNSの名前解決を有効にする |
+| パブリックサブネット | `10.20.1.0/24`（ap-northeast-1a）。EC2用。IGWへのルートを持つ。パブリックIPv4は自動で付けない |
+| プライベートサブネット | `10.20.11.0/24`（1a）と`10.20.12.0/24`（1c）。RDS用。VPC内のルートだけを持つ |
+| セキュリティグループ`raisetech-eventcal-ec2` | 受信は80番をCloudFrontのプレフィックスリストからだけ。22番は開けない。送信は全許可 |
+| セキュリティグループ`raisetech-eventcal-rds` | 受信は3306番をEC2のセキュリティグループからだけ。送信なし |
+| 既定のセキュリティグループ | 規則を空にして使わない |
+
+NATゲートウェイは費用がかかるため作らない。CloudFrontのプレフィックスリストはセキュリティグループの規則数を約55件分使うため、EC2のグループに443番などを足すときは別のグループに分ける。NATが無いため、EC2はパブリックIPv4を付けないと外へ出られず、Session Manager・パッケージの取得・Secrets Managerが使えない。EC2の段でパブリックIPv4を1つ付ける前提とし、月約3.6USDかかる。セキュリティグループの名前と説明は変えると作り直しになるため変えない。
 
 ## 準備
 
@@ -48,13 +59,36 @@ aws sts get-caller-identity --profile eventcal
 
 ## stateの置き場所
 
-stateはMacのローカルの`infra/terraform/terraform.tfstate`に置く。`.gitignore`で除外し、コミットしない。stateを失うと、Terraformで作ったリソースを手で探して消すことになる。費用のかかるリソースを作る前に、バックアップの方法をこの文書に書く。stateの置き場所（backend）を変えるときは、こうくんに確認してから行う（CLAUDE.md）。
+stateはMacのローカルの`infra/terraform/terraform.tfstate`に置く。`.gitignore`で除外し、コミットしない。stateを失うと、Terraformで作ったリソースを手で探して消すことになる。
+
+### stateのバックアップ
+
+`apply`のたびに、終わった後でstateをリポジトリの外へ日時付きでコピーする。同じ日に何度`apply`しても上書きしないよう、名前は年月日と時分にする（例：`terraform.tfstate.20261207-1530`）。stateにはRDSの段からパスワードなどの秘密が平文で入るため、ファイルを開かない・表示しない・共有しない。
+
+```bash
+mkdir -m 700 -p ~/Backups/eventcal-tfstate
+```
+
+```bash
+cp -n infra/terraform/terraform.tfstate ~/Backups/eventcal-tfstate/terraform.tfstate.20261207-1530
+```
+
+```bash
+chmod 600 ~/Backups/eventcal-tfstate/terraform.tfstate.20261207-1530
+```
+
+日付の部分はその日に合わせて書き換える。Terraformは`apply`の直前の状態を`terraform.tfstate.backup`に残すが、同じフォルダにあるため、Macの故障やフォルダの誤削除には備えにならない。Time Machineの対象にもなるため、Time Machineのバックアップは暗号化しておく。戻すときは、コピーした中で最新のものを`infra/terraform/terraform.tfstate`へコピーしてから`plan`を実行し、「No changes」になることを確かめる。stateの置き場所（backend）を変えるときは、こうくんに確認してから行う（CLAUDE.md）。
 
 ## リソース名とタグ
 
 - リソース名は`raisetech-eventcal`を頭に付ける（`locals.tf`の`name_prefix`）。
 - 全リソースに`default_tags`で`Project = raisetech-eventcal`、`ManagedBy = terraform`、`Repository = RaiseTech_EventCalendar`を付ける。費用は`Project`タグで区別する。
-- Cost Explorerでタグごとの費用を見るには、Billingのコンソールで`Project`を「コスト配分タグ」として有効にする。タグ付きのリソースができるまでは選べない。
+- `Project`は「コスト配分タグ」として2026年12月7日に有効にした。Cost Explorerでタグごとの費用を見られるようになるまでは、有効にしてから最大24時間ほどかかる。有効にしたのは`Project`だけ。
+- 有効になっているかは次のコマンドで確かめ、状態が`Active`なら有効。コンソールでは「Billing and Cost Management」の「コスト配分タグ」で見られる。
+
+```bash
+aws ce list-cost-allocation-tags --profile eventcal --tag-keys Project
+```
 
 ## 費用の通知（AWS Budgets）
 
