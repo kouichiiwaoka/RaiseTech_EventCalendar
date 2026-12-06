@@ -12,17 +12,18 @@ const props = defineProps<{
   color: string
   /** 開いている間に予定が削除されたことが分かった */
   deleted: boolean
-  /** 上に対象範囲の選択（MDL-03）が重なっている。重なっている間は操作できなくする */
+  /** 上に確認ダイアログ（MDL-03・MDL-05）が重なっている。重なっている間は操作できなくする */
   covered?: boolean
 }>()
-const emit = defineEmits<{ close: []; edit: [] }>()
+const emit = defineEmits<{ close: []; edit: []; delete: [] }>()
 
 const when = computed(() => formatEventWhen(props.event))
 const repeat = computed(() => formatRepeat(props.event))
 
 const closeButton = ref<HTMLButtonElement | null>(null)
 const editButton = ref<HTMLButtonElement | null>(null)
-// 上に対象範囲の選択（MDL-03）が重なっている間は、Esc・外側のクリックで閉じない
+const deleteButton = ref<HTMLButtonElement | null>(null)
+// 上に確認ダイアログ（MDL-03・MDL-05）が重なっている間は、Esc・外側のクリックで閉じない
 const { isTop } = useEscape(() => emit('close'))
 
 // 外側で押し始めて外側で離した場合だけ閉じる（ダイアログ内で文字を選びながら外へ出た場合は閉じない）
@@ -38,10 +39,17 @@ onMounted(() => closeButton.value?.focus())
 
 /** 対象範囲の選択から戻ったとき、「編集」へ入力位置を戻す（削除されて押せない場合は「×」へ） */
 function focusEdit() {
-  if (editButton.value && !editButton.value.disabled) editButton.value.focus()
+  focusOr(editButton.value)
+}
+/** 削除確認から戻ったとき、「削除」へ入力位置を戻す（削除されて押せない場合は「×」へ） */
+function focusDelete() {
+  focusOr(deleteButton.value)
+}
+function focusOr(button: HTMLButtonElement | null) {
+  if (button && !button.disabled) button.focus()
   else closeButton.value?.focus()
 }
-defineExpose({ focusEdit })
+defineExpose({ focusEdit, focusDelete })
 </script>
 
 <template>
@@ -76,9 +84,8 @@ defineExpose({ focusEdit })
         </template>
       </dl>
       <div class="actions">
-        <!-- 「削除」を押した後の画面（MDL-05）は次の段階で実装する -->
         <button ref="editButton" type="button" :disabled="deleted" @click="emit('edit')">編集</button>
-        <button type="button" :disabled="deleted">削除</button>
+        <button ref="deleteButton" type="button" :disabled="deleted" @click="emit('delete')">削除</button>
       </div>
     </div>
   </div>
