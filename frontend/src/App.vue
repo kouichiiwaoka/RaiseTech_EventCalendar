@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import CalendarHeader from '@/components/CalendarHeader.vue'
 import EventDetail from '@/components/EventDetail.vue'
 import EventForm from '@/components/EventForm.vue'
 import MonthGrid from '@/components/MonthGrid.vue'
+import RepeatScopeDialog from '@/components/RepeatScopeDialog.vue'
 import TimeGrid from '@/components/TimeGrid.vue'
 import { useCalendarView } from '@/composables/useCalendarView'
 import { useEventDetail } from '@/composables/useEventDetail'
@@ -14,9 +15,11 @@ import { addDays, diffDays, toIsoDate, visibleRange, type CalendarDate } from '@
 import { eventSpan } from '@/lib/eventLayout'
 import {
   allDayFormOn,
+  eventToForm,
   formAtMinute,
   formOnDate,
   newEventForm,
+  type EditTarget,
   type EventForm as EventFormValue,
 } from '@/lib/eventForm'
 
@@ -67,11 +70,44 @@ async function closeEvent() {
   await restoreFocus()
 }
 
-// 予定の追加モーダル（MDL-02）。開くたびに初期値を求め直す
+// 予定の追加・編集モーダル（MDL-02）。開くたびに初期値を求め直す。editTarget があれば編集
 const addForm = ref<EventFormValue | null>(null)
+const editTarget = ref<EditTarget | null>(null)
 function openAddWith(form: EventFormValue) {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  editTarget.value = null
   addForm.value = form
+}
+
+// 予定詳細の「編集」（画面設計書 第5章）。繰り返しの回は対象範囲の選択（MDL-03）を挟む。
+// 一覧の外から取得した繰り返し予定（originalStart が無い）は「すべての予定」として編集する
+// MDL-03 は開いている予定詳細の予定（定期更新で新しい内容になる）を対象にする
+const scopeOpen = ref(false)
+const detailRef = ref<InstanceType<typeof EventDetail> | null>(null)
+function startEdit() {
+  const ev = detail.selected.value
+  if (!ev) return
+  if (ev.originalStart != null) scopeOpen.value = true
+  else openEdit({ scope: ev.repeat ? 'all' : 'single', event: ev })
+}
+async function cancelScope() {
+  scopeOpen.value = false
+  await nextTick()
+  detailRef.value?.focusEdit()
+}
+function onScopeNext(scope: 'occurrence' | 'all', target: CalendarEvent) {
+  scopeOpen.value = false
+  openEdit({ scope, event: target })
+}
+// MDL-03 の間に予定の削除が分かったら、MDL-03 を閉じて予定詳細の「この予定は削除されました」を見せる
+watch(detail.deleted, (deleted) => {
+  if (deleted && scopeOpen.value) void cancelScope()
+})
+/** 編集モーダルを開き、予定詳細は閉じる。閉じた後は詳細を開く前の要素へ入力位置を戻す（returnFocus は変えない） */
+function openEdit(target: EditTarget) {
+  detail.close()
+  editTarget.value = target
+  addForm.value = eventToForm(target.event, target.scope !== 'occurrence')
 }
 function openAdd() {
   openAddWith(newEventForm(baseDate.value, view.value, now()))
@@ -82,6 +118,7 @@ const addAtMinute = (d: CalendarDate, minute: number) => openAddWith(formAtMinut
 const addAllDay = (d: CalendarDate) => openAddWith(allDayFormOn(d))
 async function closeAdd() {
   addForm.value = null
+  editTarget.value = null
   await restoreFocus()
 }
 async function onSaved() {
@@ -146,14 +183,24 @@ const modalOpen = computed(() => detail.selected.value != null || addForm.value 
       :event="detail.selected.value"
       :category-name="categoryNameOf(detail.selected.value)"
       :color="colorOf(detail.selected.value)"
+      ref="detailRef"
       :deleted="detail.deleted.value"
+      :covered="scopeOpen"
       @close="closeEvent"
+      @edit="startEdit"
+    />
+    <RepeatScopeDialog
+      v-if="scopeOpen && detail.selected.value"
+      :event="detail.selected.value"
+      @cancel="cancelScope"
+      @next="onScopeNext"
     />
     <EventForm
       v-if="addForm"
       :initial="addForm"
       :categories="categories"
       :now="now"
+      :edit="editTarget ?? undefined"
       @close="closeAdd"
       @saved="onSaved"
     />
