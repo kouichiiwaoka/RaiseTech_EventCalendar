@@ -24,7 +24,7 @@ Git操作の許可と禁止、Issue・ブランチ・コミット・PR・マー�
 - シェルスクリプトの実行は、フックにより常に確認になる。
 
 ## AWSへのデプロイ
-- AWS上のリソースの作成・変更・削除はTerraformで行う。作業場所は`infra/terraform/`（未作成）。
+- AWS上のリソースの作成・変更・削除はTerraformで行う。作業場所は`infra/terraform/`、手順は [AWSデプロイ手順](運用/AWSデプロイ手順.md)。
 - AWSプロファイルは`eventcal`を使う（RaiseTech_TaskManagerの`taskmanager`は使わない）。リソース名は`raisetech-eventcal`を接頭辞とし、タグでTaskManagerと費用を区別する。
 - `terraform init` / `fmt` / `validate` / `plan` / `apply` / `destroy`は、プロファイル`eventcal`を使う場合に限り、こうくんの都度の承認なしで実行してよい。実行前に`aws sts get-caller-identity --profile eventcal`で想定したアカウントに接続していることを確認する。
 - `apply`の前に`plan`の内容（作成・変更・削除されるもの、置き換え〈replace〉の有無）と月額費用の目安を報告してから実行する。`destroy`や置き換えを含む場合は、消えるデータ（DBの中身、S3のファイルなど）を明記する。削除したデータと発生した料金は戻らない。
