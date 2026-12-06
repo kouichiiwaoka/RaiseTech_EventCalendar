@@ -5,7 +5,7 @@ description: event_calendar（RaiseTech_EventCalendar）で実装・修正に着
 
 # 実装前に仕様と作業計画を照合する
 
-リポジトリルートのCLAUDE.mdと `運用/Git運用.md` を読み、Issue・ブランチ・未コミット変更を確認する。既存作業を保全し、作業場所・送信・Git操作の制約を守る。文書編集は `/edit-project-docs` に従う。
+リポジトリルートのCLAUDE.mdと`運用/Git運用.md`を読み、Issue・ブランチ・未コミット変更を確認する。既存作業を保全し、作業場所・送信・Git操作の制約を守る。文書編集は`/edit-project-docs`に従う。
 
 ファイルの編集は [CLAUDE.md](../../../CLAUDE.md) の「ファイルの編集」に従う。
 

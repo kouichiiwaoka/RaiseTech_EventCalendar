@@ -1,6 +1,6 @@
 ---
 name: review-feature-quality
-description: event_calendar（RaiseTech_EventCalendar）で機能の実装とテストを終えた後、コミット・統合前の仕上げとして、完成した差分の独立レビューと、文書への反映・横断確認を行う。実装前の照合は plan-and-make、テストは plan-and-run-tests が担当し、それらをやり直さない。
+description: event_calendar（RaiseTech_EventCalendar）で機能の実装とテストを終えた後、コミット・統合前の仕上げとして、完成した差分の独立レビューと、文書への反映・横断確認を行う。実装前の照合はplan-and-make、テストはplan-and-run-testsが担当し、それらをやり直さない。
 ---
 
 # 統合前の仕上げ
@@ -10,7 +10,7 @@ description: event_calendar（RaiseTech_EventCalendar）で機能の実装とテ
 ## 0. 前提を確かめる
 
 - Issueに照合表・テスト項目・採否・テスト結果が残っているか確認する。欠けていれば、欠けた工程だけをそのスキルで行ってから進む。
-- `git status` と `git diff` で対象の差分を特定する。Issueの範囲外の変更（別Issueの作業など）は対象から外し、分けて扱うことを報告する。
+- `git status`と`git diff`で対象の差分を特定する。Issueの範囲外の変更（別Issueの作業など）は対象から外し、分けて扱うことを報告する。
 
 ## 1. 完成した差分の独立レビュー
 
@@ -25,9 +25,9 @@ description: event_calendar（RaiseTech_EventCalendar）で機能の実装とテ
 
 ## 2. 文書への反映と横断確認
 
-`/edit-project-docs` に従う。
+`/edit-project-docs`に従う。
 
-- 実装した内容が、正本の文書（「現在の実装範囲」、README の「現在できること・利用上の制限」）に反映されているか確認し、無ければ直す。
+- 実装した内容が、正本の文書（「現在の実装範囲」、READMEの「現在できること・利用上の制限」）に反映されているか確認し、無ければ直す。
 - 全文書の「現在の実装範囲」を読み、今回の機能より前のものも含めて古くなっていないか確かめる。キーワード検索では、機能名が出てこない古い記述（「画面は未実装」など）を見落とすため。
 - 機能のID・機能名・画面の文言で全文書を検索し、未実装と書かれたまま、または実装と食い違う古い記述を直す。要件の中身や受入条件の合否は変えない。
 
