@@ -67,6 +67,7 @@ Git操作の許可と禁止、Issue・ブランチ・コミット・PR・マー�
 - テストの計画・実行は`/plan-and-run-tests`スキルと [テスト運用ルール](運用/テスト運用ルール.md) に従う。
 - ローカルでの起動とブラウザでの確認は`/check-in-browser`スキルに従う。
 - セッションの作業の進め方のふり返りは`/review-session`スキルで行う。
-- Issueの更新（チェック・コメント・コメントとチェックを1回で・親Issueへの追記）は`scripts/update-issue.sh`、実装を壊してテストを確かめる作業は`scripts/break-and-test.sh`、DBを使うテストを含むバックエンドのテストは`scripts/test-backend.sh`、フロントエンドの単体テスト・型チェック・lint・ビルドは`scripts/check-frontend.sh`、ローカルの起動は`scripts/start-backend.sh`（Docker Desktop・MySQL・バックエンド）と`scripts/start-frontend.sh`、停止は`scripts/stop-local.sh`を使う。
+- Issueの更新（チェック・コメント・コメントとチェックを1回で・親Issueへの追記）は`scripts/update-issue.sh`、実装を壊してテストを確かめる作業は`scripts/break-and-test.sh`、DBを使うテストを含むバックエンドのテストは`scripts/test-backend.sh`、フロントエンドの単体テスト・型チェック・lint・ビルドは`scripts/check-frontend.sh`、ローカルの起動は`scripts/start-backend.sh`（Docker Desktop・MySQL・バックエンド）と`scripts/start-frontend.sh`、停止は`scripts/stop-local.sh`、公開環境へのバックエンドの配置は`scripts/deploy-backend.sh`を使う。
+- `scripts/`にスクリプトを追加したら、同じブランチで`.claude/settings.json`の`allow`（`Bash(scripts/<名前>.sh)`、引数を取るものは`:*`付き）と、`.claude/hooks/guard_bash.py`の`PROJECT_SCRIPTS`（引数を取らないものは`NO_ARG_SCRIPTS`にも）に登録し、上の一覧にも加える。フックは本文を検査するため、スクリプトに削除の操作（`rm`など）を書かない。登録後に一度実行し、確認プロンプトが出ないことを確かめる。
 - これらのスクリプトは、リポジトリのルートを作業ディレクトリにして`scripts/<名前>.sh ...`の形で単独で実行する。前に`cd ... &&`や変数代入を付けたり、他のコマンドとつなげたりしない。`.claude/settings.json`の許可はコマンドの先頭が一致したときだけ効くため、前に何か付くと確認プロンプトが出る。作業ディレクトリがルートでない場合は、`cd`を別の呼び出しで先に行う。
 - Terraform品質確認のスキルは未作成（[今後の作成予定](運用/今後の作成予定.md)）。

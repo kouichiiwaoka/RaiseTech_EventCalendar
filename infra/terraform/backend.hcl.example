@@ -1,0 +1,2 @@
+# backend.hcl へコピーし、<アカウントID> を12桁の値に書き換える。backend.hcl はコミットしない
+bucket = "raisetech-eventcal-tfstate-<アカウントID>"

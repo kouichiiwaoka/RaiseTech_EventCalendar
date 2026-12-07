@@ -26,6 +26,8 @@ override.tf.json
 # terraform plan -out=tfplan で作る計画ファイル（拡張子なし）。秘密の値が平文で入ることがある
 infra/terraform/tfplan
 terraform.tfvars
+# stateのバケット名（アカウントIDを含む）
+infra/terraform/backend.hcl
 
 # Obsidian の作業状態
 .obsidian/workspace*.json

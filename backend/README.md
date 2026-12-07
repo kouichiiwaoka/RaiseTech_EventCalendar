@@ -29,6 +29,7 @@
 | `EVENTCAL_DB_USER` | Compose・バックエンド | バックエンドが使うユーザー（例：`eventcal`） | なし（必須） |
 | `EVENTCAL_DB_PASSWORD` | Compose・バックエンド | 上のユーザーのパスワード | なし（必須） |
 | `EVENTCAL_DB_HOST` / `EVENTCAL_DB_PORT` | バックエンド | DBの接続先 | `127.0.0.1` / `3306` |
+| `EVENTCAL_DB_TLS_CA` | バックエンド | CA証明書（PEM）のパス。指定するとTLSで接続し、証明書とホスト名を確かめる。公開環境でRDSに接続するときに使い、ローカルでは指定しない | なし（TLSなし） |
 | `EVENTCAL_API_ADDR` | バックエンド | APIの待ち受けアドレス | `127.0.0.1:8081` |
 | `EVENTCAL_API_BASE_URL` | MCPサーバー | 接続先のAPI（`http://`または`https://`）。MCPサーバーの登録時に指定し、`.env`には書きません | `http://127.0.0.1:8081` |
 

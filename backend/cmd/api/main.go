@@ -120,7 +120,14 @@ func loadConfig() (config, error) {
 		return config{}, fmt.Errorf("環境変数が設定されていません: %v", missing)
 	}
 
-	dsn, err := dbconn.DSN(host, port, name, user, pass)
+	// 公開環境ではRDSのCA証明書のパスを渡し、TLSで接続する。未指定ならTLSなし（ローカル）
+	var dsn string
+	var err error
+	if ca := os.Getenv("EVENTCAL_DB_TLS_CA"); ca != "" {
+		dsn, err = dbconn.DSNWithTLS(host, port, name, user, pass, ca)
+	} else {
+		dsn, err = dbconn.DSN(host, port, name, user, pass)
+	}
 	if err != nil {
 		return config{}, err
 	}

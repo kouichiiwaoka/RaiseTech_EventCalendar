@@ -1,0 +1,109 @@
+#!/bin/bash
+# EC2の初回起動時に1回だけ動く（cloud-init）。結果は /var/log/cloud-init-output.log と `cloud-init status` で確かめる。
+# 秘密の値は扱わない。パスワードの取得は起動用スクリプト（start.sh）がサービス起動のたびに行う。
+# set -x は使わない（実行内容がログに残るため）。
+set -euo pipefail
+
+dnf install -y nginx jq mariadb105
+
+# バックエンドを動かす専用ユーザー（ログインできない）
+useradd --system --no-create-home --shell /sbin/nologin eventcal
+
+install -d -m 0755 /opt/eventcal /etc/eventcal
+
+# RDSのCA証明書（リージョンの束。rds-ca-rsa2048-g1 を含む）
+curl -fsSL --retry 5 -o /etc/eventcal/rds-ca.pem \
+  https://truststore.pki.rds.amazonaws.com/${aws_region}/${aws_region}-bundle.pem
+chmod 0644 /etc/eventcal/rds-ca.pem
+
+# 秘密を含まない設定。パスワードはここに書かない
+cat > /etc/eventcal/eventcal.env <<'EOF'
+AWS_REGION=${aws_region}
+EVENTCAL_DB_HOST=${db_host}
+EVENTCAL_DB_PORT=${db_port}
+EVENTCAL_DB_NAME=${db_name}
+EVENTCAL_DB_SECRET_ARN=${db_secret_arn}
+EVENTCAL_DB_TLS_CA=/etc/eventcal/rds-ca.pem
+EVENTCAL_API_ADDR=127.0.0.1:8081
+EOF
+chmod 0644 /etc/eventcal/eventcal.env
+
+# 起動用スクリプト。シークレットを読み、値をこのプロセスの環境変数にだけ置いて実行ファイルへ置き換わる（exec）。
+# 値はファイル・ログ・コマンドラインに出さない
+cat > /opt/eventcal/start.sh <<'EOF'
+#!/bin/bash
+set -euo pipefail
+secret="$(aws secretsmanager get-secret-value --region "$AWS_REGION" \
+  --secret-id "$EVENTCAL_DB_SECRET_ARN" --query SecretString --output text)"
+EVENTCAL_DB_USER="$(printf '%s' "$secret" | jq -r .username)"
+EVENTCAL_DB_PASSWORD="$(printf '%s' "$secret" | jq -r .password)"
+unset secret
+export EVENTCAL_DB_USER EVENTCAL_DB_PASSWORD
+exec /opt/eventcal/eventcal-api
+EOF
+chmod 0755 /opt/eventcal/start.sh
+
+cat > /etc/systemd/system/eventcal-api.service <<'EOF'
+[Unit]
+Description=eventcal backend API
+After=network-online.target
+Wants=network-online.target
+# 実行ファイルは scripts/deploy-backend.sh で置く。置くまでは起動しない
+ConditionPathExists=/opt/eventcal/eventcal-api
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=eventcal
+Group=eventcal
+EnvironmentFile=/etc/eventcal/eventcal.env
+Environment=HOME=/var/lib/eventcal
+StateDirectory=eventcal
+ExecStart=/opt/eventcal/start.sh
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# nginx：/api/ だけをバックエンドへ転送する。画面の配置とCloudFrontの秘密ヘッダーの確認は次の段で足す
+cat > /etc/nginx/nginx.conf <<'EOF'
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log notice;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    access_log /var/log/nginx/access.log;
+    server_tokens off;
+
+    server {
+        listen 80 default_server;
+        server_name _;
+
+        location /api/ {
+            proxy_pass http://127.0.0.1:8081;
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        }
+
+        location / {
+            return 404;
+        }
+    }
+}
+EOF
+nginx -t
+
+systemctl daemon-reload
+systemctl enable --now nginx
+systemctl enable eventcal-api.service
