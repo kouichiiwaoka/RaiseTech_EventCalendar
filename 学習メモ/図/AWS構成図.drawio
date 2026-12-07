@@ -22,7 +22,7 @@
         <mxCell id="pri" value="プライベートサブネット private-a（10.20.11.0/24、1a）・private-c（10.20.12.0/24、1c）&lt;br&gt;ルート: VPC内（local）だけ" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=8;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
           <mxGeometry x="290" y="300" width="540" height="190" as="geometry" />
         </mxCell>
-        <mxCell id="sgrds" value="SG raisetech-eventcal-rds&lt;br&gt;受信: 3306番（EC2のSGからだけ）／送信: なし&lt;br&gt;RDSは次の段で作る" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+        <mxCell id="sgrds" value="SG raisetech-eventcal-rds&lt;br&gt;受信: 3306番（EC2のSGからだけ）／送信: なし&lt;br&gt;RDS for MySQL 9.7.4（db.t4g.micro、1a）作成済み" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
           <mxGeometry x="470" y="380" width="330" height="80" as="geometry" />
         </mxCell>
         <mxCell id="e1" value="" style="endArrow=classic;html=1;" edge="1" parent="1" source="cf" target="igw">

@@ -27,15 +27,15 @@
   <rect x="290" y="300" width="540" height="190" fill="#dae8fc" stroke="#6c8ebf"/>
   <text x="300" y="320">プライベートサブネット private-a（10.20.11.0/24、1a）・private-c（10.20.12.0/24、1c）</text>
   <text x="300" y="338" font-size="12">ルート: VPC内（local）だけ。インターネットへの経路なし</text>
-  <rect x="470" y="380" width="330" height="80" rx="8" fill="#fff" stroke="#d79b00" stroke-dasharray="5,4"/>
+  <rect x="470" y="380" width="330" height="80" rx="8" fill="#fff" stroke="#d79b00"/>
   <text x="482" y="402">SG raisetech-eventcal-rds</text>
   <text x="482" y="420" font-size="12">受信: 3306番（EC2のSGからだけ）／送信: なし</text>
-  <text x="482" y="440" font-size="11" fill="#666">RDSは次の段で作る</text>
+  <text x="482" y="440" font-size="11" fill="#666">RDS for MySQL 9.7.4（db.t4g.micro、1a）作成済み</text>
   <!-- 矢印 -->
   <line x1="190" y1="90" x2="228" y2="90" stroke="#333" marker-end="url(#a)"/>
   <line x1="400" y1="100" x2="468" y2="150" stroke="#333" marker-end="url(#a)"/>
   <text x="410" y="140" font-size="11">HTTP 80</text>
   <line x1="635" y1="210" x2="635" y2="378" stroke="#333" marker-end="url(#a)"/>
   <text x="645" y="290" font-size="11">MySQL 3306</text>
-  <text x="20" y="545" font-size="11" fill="#666">点線の枠は、セキュリティグループだけ作り、本体（EC2・RDS・CloudFront）は後の段で作るもの</text>
+  <text x="20" y="545" font-size="11" fill="#666">点線の枠は、セキュリティグループだけ作り、本体（EC2・CloudFront）は後の段で作るもの</text>
 </svg>
