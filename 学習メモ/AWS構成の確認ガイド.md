@@ -8,7 +8,7 @@ Terraformのファイルは[infra/terraform/](../infra/terraform/)にありま�
 
 > コンソールは「見る」ためだけに使います。作成・変更・削除はTerraformで行います。コンソールで設定を変えると、Terraformのファイルと実物がずれ、次の`terraform apply`で元に戻されたり、思わぬ変更が起きたりします。
 
-2026年12月7日の時点で作ってあるのは、ネットワーク（第3章）とRDS（第4章）です。EC2・CloudFrontは、作った段でこの資料に章を足します。
+2026年12月7日の時点で作ってあるのは、ネットワーク（第3章）、RDS（第4章）、EC2（第5章）です。CloudFrontは、作った段でこの資料に章を足します。
 
 ## 1. 全体の図
 
@@ -27,7 +27,7 @@ CloudFront（後の段で作る）
    │
 VPC 10.20.0.0/16（このプロジェクト専用のネットワーク）
  ├─ パブリックサブネット 10.20.1.0/24（1a）… インターネットへの経路あり
- │    └─ EC2（ec2のSG）… 後の段で作る。22番は開けず、Session Managerで入る
+ │    └─ EC2（ec2のSG）… 作成済み。nginx＋バックエンド。22番は開けず、Session Managerで入る
  │          │  3306番（MySQL）
  │          ▼  ※「ec2のSGが付いたサーバーから」だけ許可
  └─ プライベートサブネット 10.20.11.0/24（1a）・10.20.12.0/24（1c）… インターネットへの経路なし
@@ -93,14 +93,14 @@ ap-northeast-1bは新しいリソースを作れないAZのため使いません
 
 ### 3-3. できること・できないこと
 
-EC2・CloudFrontがまだ無いため、RDSを作った今も実際の通信では確かめられません。下はSGとルートの設定から決まる結果で、本体を作った段で接続して確かめます。
+下はSGとルートの設定から決まる結果です。CloudFrontはまだ無いため、CloudFrontを通る行はCloudFrontを作った段で確かめます。それ以外の行は、EC2を作った段で実際に確かめました。
 
 | 操作 | 結果 | 理由（コンソールのどこで分かるか） |
 |---|---|---|
 | CloudFrontからEC2の80番へ届く | できる | ec2のSGの受信ルールのソースがCloudFrontのプレフィックスリスト |
 | 自分のPCから直接EC2の80番を開く | できない | 受信ルールのソースにPCのIPがない。CloudFrontを通す |
 | SSH（22番）で接続する | できない | ec2のSGに22番の行がない。Session Managerで入る |
-| EC2からインターネットへ出る | パブリックIPv4を付ければできる | public-rtに0.0.0.0/0 → IGW、送信が全許可。NATが無いため、パブリックIPv4が無いと出られない |
+| EC2からインターネットへ出る | できる（パブリックIPv4を付けている） | public-rtに0.0.0.0/0 → IGW、送信が全許可。NATが無いため、パブリックIPv4が無いと出られない |
 | EC2からRDSの3306番へ接続する | できる | rdsのSGの受信ルールのソースがec2のSG |
 | PC（インターネット側）からRDSへ接続する | できない | private-rtにIGWへの経路がない。rdsのSGにIPアドレスの行がない |
 | RDSからインターネットへ出る | できない | rdsのSGに送信ルールがなく、ルートにも経路がない |
@@ -128,9 +128,34 @@ EC2・CloudFrontがまだ無いため、RDSを作った今も実際の通信で�
 | RDS → パラメータグループ → `raisetech-eventcal-mysql97` | `require_secure_transport`が1 | TLSなしの接続を拒否する |
 | Secrets Manager → シークレット | `rds!db-...`がある。値は開かない | パスワードの置き場所 |
 
-TLSなしの接続が拒否されることは、EC2を作る段で実際に接続して確かめます。
+TLSなしでEC2から接続すると「Connections using insecure transport are prohibited」で拒否されます。
 
-## 5. Terraformの書き方のメモ
+## 5. EC2（#75）
+
+### 5-1. Terraformで作った物
+
+すべて[ec2.tf](../infra/terraform/ec2.tf)にあります。置いておくだけで月約12.4USDかかります。
+
+| 作った物 | 名前 | 設定の要点 |
+|---|---|---|
+| EC2 | `raisetech-eventcal-api` | Amazon Linux 2023（arm64）、`t4g.micro`、public-a。パブリックIPv4を1つ付ける（NATが無く、外へ出る経路がこれだけのため）。キーペアなし |
+| IAMロール | `raisetech-eventcal-ec2` | EC2が使う権限。Session Managerでの接続、DBのシークレット1件の読み取り、S3から実行ファイルの取得だけを許す |
+| S3バケット | `raisetech-eventcal-artifacts-...` | Macでビルドした実行ファイルをEC2へ渡す置き場。非公開 |
+
+EC2の中では、nginxが80番で受けて`/api/`をバックエンド（127.0.0.1:8081）へ渡します。バックエンドは起動するたびにSecrets Managerからパスワードを読み、TLSでRDSへ接続し、gooseでテーブルを作ります。パスワードはファイルに書かず、プロセスの中にだけ持ちます。
+
+### 5-2. AWSコンソールで確認する場所
+
+| 見る場所 | 確認すること | 分かること |
+|---|---|---|
+| EC2 → インスタンス → `raisetech-eventcal-api` →「詳細」 | キーペア名が空、IAMロールが`raisetech-eventcal-ec2`、IMDSv2が「必須」 | SSHの鍵が無く、権限はロールで渡している |
+| 同じ画面の「セキュリティ」 | セキュリティグループが`raisetech-eventcal-ec2`だけ | 受信は80番（CloudFrontから）だけ |
+| Systems Manager → フリートマネージャー | `raisetech-eventcal-api`が「オンライン」 | Session Managerで入れる |
+| IAM → ロール → `raisetech-eventcal-ec2` | 許可ポリシーが`AmazonSSMManagedInstanceCore`と`raisetech-eventcal-ec2-app`の2つ | EC2ができることの範囲 |
+| Secrets Manager → `rds!db-...` →「ローテーション」 | 間隔が1000日 | パスワードはめったに変わらない。変わった後はバックエンドの再起動が要る |
+| S3 → `raisetech-eventcal-artifacts-...` →「アクセス許可」 | パブリックアクセスをすべてブロックが「オン」 | 実行ファイルは外から取れない |
+
+## 6. Terraformの書き方のメモ
 
 ### SGのルールを別のリソースで書く理由
 

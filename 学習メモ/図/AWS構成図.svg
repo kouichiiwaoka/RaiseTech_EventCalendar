@@ -14,11 +14,11 @@
   <rect x="440" y="50" width="390" height="190" fill="#d5e8d4" stroke="#82b366"/>
   <text x="450" y="70">パブリックサブネット public-a　10.20.1.0/24（1a）</text>
   <text x="450" y="88" font-size="12">ルート: 0.0.0.0/0 → IGW</text>
-  <rect x="470" y="120" width="330" height="90" rx="8" fill="#fff" stroke="#d79b00" stroke-dasharray="5,4"/>
+  <rect x="470" y="120" width="330" height="90" rx="8" fill="#fff" stroke="#d79b00"/>
   <text x="482" y="142">SG raisetech-eventcal-ec2</text>
   <text x="482" y="160" font-size="12">受信: 80番（CloudFrontのプレフィックスリストだけ）</text>
   <text x="482" y="177" font-size="12">22番は開けない／送信: 全許可</text>
-  <text x="482" y="196" font-size="11" fill="#666">EC2は後の段で作る</text>
+  <text x="482" y="196" font-size="11" fill="#666">EC2（t4g.micro、nginx＋バックエンド）作成済み</text>
   <!-- IGW -->
   <rect x="230" y="65" width="170" height="50" rx="8" fill="#e1d5e7" stroke="#9673a6"/>
   <text x="315" y="86" text-anchor="middle">インターネットゲートウェイ</text>
@@ -37,5 +37,5 @@
   <text x="410" y="140" font-size="11">HTTP 80</text>
   <line x1="635" y1="210" x2="635" y2="378" stroke="#333" marker-end="url(#a)"/>
   <text x="645" y="290" font-size="11">MySQL 3306</text>
-  <text x="20" y="545" font-size="11" fill="#666">点線の枠は、セキュリティグループだけ作り、本体（EC2・CloudFront）は後の段で作るもの</text>
+  <text x="20" y="545" font-size="11" fill="#666">点線の枠は、後の段で作るもの（CloudFront）</text>
 </svg>

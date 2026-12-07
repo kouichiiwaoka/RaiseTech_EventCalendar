@@ -87,6 +87,7 @@
       "Bash(scripts/start-backend.sh)",
       "Bash(scripts/start-frontend.sh)",
       "Bash(scripts/stop-local.sh)",
+      "Bash(scripts/deploy-backend.sh)",
       "Bash(curl -s http://127.0.0.1:8081/:*)",
       "Bash(lsof -nP -iTCP:3306 -sTCP:LISTEN)",
       "Bash(lsof -nP -iTCP:8081 -sTCP:LISTEN)",

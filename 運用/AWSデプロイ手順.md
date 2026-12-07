@@ -26,7 +26,30 @@
 
 自動バックアップは使わない（保持期間0日、こうくんの決定）。destroyや作り直しでDBの中身は消え、ポイントインタイム復元もできない。後で保持期間を1日以上に変えると、変更時にDBが一時停止する。削除保護は付けず、destroyで消せる。メンテナンスウィンドウは指定せずAWSに任せる。パラメータグループの名前は変えると作り直しになるため変えない。
 
-NATゲートウェイは費用がかかるため作らない。CloudFrontのプレフィックスリストはセキュリティグループの規則数を約55件分使うため、EC2のグループに443番などを足すときは別のグループに分ける。NATが無いため、EC2はパブリックIPv4を付けないと外へ出られず、Session Manager・パッケージの取得・Secrets Managerが使えない。EC2の段でパブリックIPv4を1つ付ける前提とし、月約3.6USDかかる。セキュリティグループの名前と説明は変えると作り直しになるため変えない。
+2026年12月7日に`ec2.tf`のEC2と関連する物を作成した（#75）。月額の目安は約12.4USD（EC2約7.9USD、パブリックIPv4約3.65USD、EBS 8GB約0.8USD、S3はほぼ0）。
+
+| リソース | 内容 |
+|---|---|
+| EC2`raisetech-eventcal-api` | Amazon Linux 2023（arm64）、`t4g.micro`、パブリックサブネット（1a）、パブリックIPv4を1つ（停止・起動で値が変わる）、キーペアなし、IMDSv2だけ、ルートボリュームはgp3で暗号化あり |
+| IAMロール`raisetech-eventcal-ec2` | Session Manager（`AmazonSSMManagedInstanceCore`）、RDSのシークレット1件の読み取り、S3バケットの`backend/`の下の取得 |
+| S3バケット`raisetech-eventcal-artifacts-<アカウントID>` | バックエンドの実行ファイルの受け渡し用。非公開。destroyで中身ごと消える |
+| シークレットのローテーション設定 | RDSのシークレットの自動ローテーションの間隔を上限の1000日にする |
+
+EC2の中の構成は次のとおり。初回起動時のuser_data（`infra/terraform/templates/user_data.sh.tftpl`）で作る。
+
+| 物 | 内容 |
+|---|---|
+| nginx | 80番で受け、`/api/`を127.0.0.1:8081へ転送する。それ以外は404（画面の配置は次の段） |
+| systemdの`eventcal-api` | 専用ユーザー`eventcal`で`/opt/eventcal/start.sh`を動かす。再起動時も自動で起動し、失敗したら5秒後に再起動する |
+| `/opt/eventcal/start.sh` | Secrets Managerからユーザー名とパスワードを読み、環境変数にだけ置いて実行ファイルへ置き換わる。パスワードはファイル・ログに残さない |
+| `/etc/eventcal/eventcal.env` | 秘密を含まない設定（DBの接続先、シークレットのARN、CA証明書のパス） |
+| `/etc/eventcal/rds-ca.pem` | RDSのCA証明書（東京リージョンの束）。バックエンドはこれで証明書を確かめ、TLSでRDSへ接続する |
+
+user_dataは初回起動時に1回だけ動く。`lifecycle`でAMIとuser_dataの変更を無視するため、変えても既存のEC2には反映されない。user_dataを変えた場合は、同じ変更をSession Managerで手で反映するか、EC2を作り直す。user_dataはEC2の中やAWSのAPIから読めるため、秘密の値を入れない。
+
+バックエンドは起動時に1回だけパスワードを読む。ローテーションの間隔は1000日にしたが、ローテーションや手動でのパスワード変更の後は、`sudo systemctl restart eventcal-api`で読み直すまで新しいDB接続が失敗する。DBにはマスターユーザー`eventcal_admin`で接続している。
+
+NATゲートウェイは費用がかかるため作らない。CloudFrontのプレフィックスリストはセキュリティグループの規則数を約55件分使うため、EC2のグループに443番などを足すときは別のグループに分ける。NATが無いため、EC2はパブリックIPv4を付けないと外へ出られず、Session Manager・パッケージの取得・Secrets Managerが使えない。EC2にはパブリックIPv4を1つ付けている（月約3.6USD）。OSの中ではsshdが22番を待ち受けているが、セキュリティグループで閉じ、キーペアも付けないため接続できない。セキュリティグループの名前と説明は変えると作り直しになるため変えない。
 
 ## 準備
 
@@ -54,13 +77,15 @@ aws sts get-caller-identity --profile eventcal
 
 `infra/terraform/terraform.tfvars.example`を`terraform.tfvars`へコピーし、`aws_account_id`に12桁のアカウントIDを書く。アカウントIDはルートユーザーとIAMユーザーで共通の値。`terraform.tfvars`はコミットしない（`.gitignore`で除外済み）。秘密の値は書かない。
 
+`infra/terraform/backend.hcl.example`を`backend.hcl`へコピーし、stateのバケット名のアカウントIDを書き換える。`backend.hcl`もコミットしない。
+
 ## 実行
 
 作業ディレクトリはリポジトリのルートとし、`-chdir`で`infra/terraform`を指定する。
 
 | 操作 | コマンド |
 |---|---|
-| 初期化 | `terraform -chdir=infra/terraform init` |
+| 初期化 | `terraform -chdir=infra/terraform init -backend-config=backend.hcl` |
 | 書式の確認 | `terraform -chdir=infra/terraform fmt -check -recursive` |
 | 構文の確認 | `terraform -chdir=infra/terraform validate` |
 | 変更内容の確認 | `terraform -chdir=infra/terraform plan` |
@@ -68,27 +93,53 @@ aws sts get-caller-identity --profile eventcal
 
 `plan`には`-out`を付けない。計画ファイルには秘密の値が平文で入ることがある。`apply`の前に、作成・変更・削除されるもの、置き換えの有無、月額の目安を報告する（CLAUDE.md）。
 
+## バックエンドの配置
+
+EC2を作った後と、バックエンドを変えた後に、リポジトリのルートで実行する。
+
+```bash
+scripts/deploy-backend.sh
+```
+
+Linux（arm64）向けにビルドしてS3へ置き、Session Managerの`send-command`でEC2に取得・再起動させる。再起動後に`/api/health`が成功しなければ、前の実行ファイルへ戻し、前の版が応答するかを確かめて失敗で終わる（出力の`ROLLBACK_OK`か`ROLLBACK_FAILED`で分かる）。戻す先が無いとき（初回）は、サービスを止めて失敗で終わる。EC2側の処理は最長10分待つ。
+
+起動時にgooseが未適用のマイグレーションを適用する。実行ファイルを前の版へ戻してもDBのテーブルは戻らないため、テーブルを変えるマイグレーションを含む版で失敗した場合、前の版でも動かないことがある。`send-command`の内容と出力はAWS側の実行履歴に残るため、秘密の値をコマンドに書かない。
+
+## EC2の中の確認
+
+22番は開けないため、Session Managerで入る。Macに[Session Managerプラグイン](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)が必要。
+
+```bash
+aws ssm start-session --profile eventcal --region ap-northeast-1 --target <インスタンスID>
+```
+
+インスタンスIDは`terraform -chdir=infra/terraform output ec2_instance_id`で分かる。中では次を使う。
+
+| 確認すること | コマンド |
+|---|---|
+| APIの状態 | `curl http://127.0.0.1/api/health` |
+| サービスの状態とログ | `systemctl status eventcal-api`、`journalctl -u eventcal-api` |
+| 初回起動時の設定の結果 | `cloud-init status --long`、`/var/log/cloud-init-output.log` |
+
 ## stateの置き場所
 
-stateはMacのローカルの`infra/terraform/terraform.tfstate`に置く。`.gitignore`で除外し、コミットしない。stateを失うと、Terraformで作ったリソースを手で探して消すことになる。
+`infra/terraform`のstateは、S3バケット`raisetech-eventcal-tfstate-<アカウントID>`の`infra/terraform.tfstate`に置く（2026年12月7日にローカルから移した）。stateを失うと、Terraformで作ったリソースを手で探して消すことになる。同時に2つの`apply`が走らないよう、S3のロックファイル（`use_lockfile`）で排他する。
+
+バケットは`infra/bootstrap/`の別の構成で作る。`infra/terraform`で管理すると、`destroy`でstateの置き場所ごと消えるためである。`infra/terraform`を`destroy`しても、このバケットは残す（`prevent_destroy`）。料金は月0.01USD未満。`infra/bootstrap`のstateはローカルの`infra/bootstrap/terraform.tfstate`（コミットしない）で、中身はバケットの設定だけのため、失っても`terraform import`で取り込み直せる。
+
+```bash
+terraform -chdir=infra/bootstrap init
+```
+
+```bash
+terraform -chdir=infra/bootstrap plan -var-file=../terraform/terraform.tfvars
+```
 
 ### stateのバックアップ
 
-`apply`のたびに、終わった後でstateをリポジトリの外へ日時付きでコピーする。同じ日に何度`apply`しても上書きしないよう、名前は年月日と時分にする（例：`terraform.tfstate.20261207-1530`）。RDSのパスワードはSecrets Managerで管理するためstateに入らないが、後の段で秘密が入ることに備え、ファイルを開かない・表示しない・共有しない。
+手でのコピーはしない。バケットのバージョニングで`apply`のたびに前のstateが版として残り、90日後に消える。暗号化され、公開はブロックしている。stateにはRDSのパスワードは入らない（Secrets Managerで管理する）が、後の段で秘密が入ることに備え、ファイルを開かない・表示しない・共有しない。
 
-```bash
-mkdir -m 700 -p ~/Backups/eventcal-tfstate
-```
-
-```bash
-cp -n infra/terraform/terraform.tfstate ~/Backups/eventcal-tfstate/terraform.tfstate.20261207-1530
-```
-
-```bash
-chmod 600 ~/Backups/eventcal-tfstate/terraform.tfstate.20261207-1530
-```
-
-日付の部分はその日に合わせて書き換える。Terraformは`apply`の直前の状態を`terraform.tfstate.backup`に残すが、同じフォルダにあるため、Macの故障やフォルダの誤削除には備えにならない。Time Machineの対象にもなるため、Time Machineのバックアップは暗号化しておく。戻すときは、コピーした中で最新のものを`infra/terraform/terraform.tfstate`へコピーしてから`plan`を実行し、「No changes」になることを確かめる。stateの置き場所（backend）を変えるときは、こうくんに確認してから行う（CLAUDE.md）。
+誤った変更から戻すときは、AWSコンソールのS3でバケットの「バージョンを表示」から前の版を選び、こうくんが戻す。戻した後に`plan`を実行し、意図した状態になることを確かめる。stateの置き場所（backend）を変えるときは、こうくんに確認してから行う（CLAUDE.md）。
 
 ## リソース名とタグ
 

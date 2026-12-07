@@ -1,0 +1,85 @@
+#!/bin/bash
+# バックエンドをLinux（arm64）向けにビルドし、S3経由で公開環境のEC2へ配置して再起動する。
+# 使い方：リポジトリのルートで scripts/deploy-backend.sh
+# AWSプロファイル eventcal を使う。EC2とバケットはTerraformが付けた名前から探す（terraform output は使わない）。
+# 配置後に /api/health が成功しなければ、前の実行ファイルへ戻して終了コード1で終わる。
+set -euo pipefail
+
+PROFILE=eventcal
+REGION=ap-northeast-1
+PREFIX=raisetech-eventcal
+
+cd "$(dirname "$0")/.."
+
+account="$(aws sts get-caller-identity --profile "$PROFILE" --query Account --output text)"
+bucket="$PREFIX-artifacts-$account"
+instance="$(aws ec2 describe-instances --profile "$PROFILE" --region "$REGION" \
+  --filters "Name=tag:Name,Values=$PREFIX-api" "Name=instance-state-name,Values=running" \
+  --query 'Reservations[].Instances[].InstanceId' --output text)"
+if [ -z "$instance" ] || [ "$(wc -w <<<"$instance")" -ne 1 ]; then
+  echo "動いているEC2（$PREFIX-api）が1台に定まりません: '$instance'" >&2
+  exit 1
+fi
+
+# 作業用の一時フォルダ（リポジトリの外）。毎回上書きし、削除はしない
+workdir="${TMPDIR:-/tmp}/eventcal-deploy"
+mkdir -p "$workdir"
+
+echo "ビルドします（linux/arm64）"
+(cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$workdir/eventcal-api" ./cmd/api)
+
+key="backend/eventcal-api"
+echo "S3へ置きます: s3://$bucket/$key"
+aws s3 cp --profile "$PROFILE" --region "$REGION" --only-show-errors "$workdir/eventcal-api" "s3://$bucket/$key"
+
+# EC2で実行する手順。秘密の値は含めない（SSMの実行履歴に残るため）
+cat > "$workdir/remote.json" <<EOF
+{"commands":[
+"set -euo pipefail",
+"cd /opt/eventcal",
+"aws s3 cp --only-show-errors --region $REGION s3://$bucket/$key eventcal-api.new",
+"chmod 0755 eventcal-api.new",
+"if [ -f eventcal-api ]; then cp -p eventcal-api eventcal-api.prev; fi",
+"mv -f eventcal-api.new eventcal-api",
+"systemctl reset-failed eventcal-api || true",
+"healthy() { for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1/api/health; then echo; return 0; fi; sleep 2; done; return 1; }",
+"systemctl restart eventcal-api || true",
+"if healthy; then echo DEPLOY_OK; exit 0; fi",
+"echo 'ヘルスチェックに失敗しました' >&2",
+"journalctl -u eventcal-api -n 30 --no-pager >&2 || true",
+"if [ ! -f eventcal-api.prev ]; then echo '戻す先がありません。サービスを止めます' >&2; systemctl stop eventcal-api || true; exit 1; fi",
+"echo '前の実行ファイルへ戻します（DBのマイグレーションは戻りません）' >&2",
+"mv -f eventcal-api.prev eventcal-api",
+"systemctl reset-failed eventcal-api || true",
+"systemctl restart eventcal-api || true",
+"if healthy; then echo 'ROLLBACK_OK: 前の版で動いています' >&2; else echo 'ROLLBACK_FAILED: 前の版も応答しません' >&2; fi",
+"exit 1"
+]}
+EOF
+
+echo "EC2（$instance）で配置と再起動をします"
+command_id="$(aws ssm send-command --profile "$PROFILE" --region "$REGION" \
+  --instance-ids "$instance" --document-name AWS-RunShellScript \
+  --comment "deploy eventcal backend" --parameters "file://$workdir/remote.json" \
+  --timeout-seconds 600 --query Command.CommandId --output text)"
+
+# EC2側は取得・再起動・ヘルス確認（最大60秒）・戻しで数分かかる。終わりの状態になるまで最長10分待つ
+status=Pending
+for _ in $(seq 1 120); do
+  sleep 5
+  status="$(aws ssm get-command-invocation --profile "$PROFILE" --region "$REGION" \
+    --command-id "$command_id" --instance-id "$instance" --query Status --output text 2>/dev/null || echo Pending)"
+  case "$status" in
+    Pending|InProgress|Delayed) ;;
+    *) break ;;
+  esac
+done
+aws ssm get-command-invocation --profile "$PROFILE" --region "$REGION" \
+  --command-id "$command_id" --instance-id "$instance" \
+  --query '[StandardOutputContent,StandardErrorContent]' --output text
+
+if [ "$status" != "Success" ]; then
+  echo "配置に失敗しました（$status）" >&2
+  exit 1
+fi
+echo "配置しました"

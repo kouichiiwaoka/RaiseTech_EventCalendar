@@ -16,7 +16,7 @@
         <mxCell id="pub" value="パブリックサブネット public-a&lt;br&gt;10.20.1.0/24（1a）&lt;br&gt;ルート: 0.0.0.0/0 → IGW" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=8;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
           <mxGeometry x="440" y="50" width="390" height="190" as="geometry" />
         </mxCell>
-        <mxCell id="sgec2" value="SG raisetech-eventcal-ec2&lt;br&gt;受信: 80番（CloudFrontのプレフィックスリストだけ）&lt;br&gt;22番は開けない／送信: 全許可&lt;br&gt;EC2は後の段で作る" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+        <mxCell id="sgec2" value="SG raisetech-eventcal-ec2&lt;br&gt;受信: 80番（CloudFrontのプレフィックスリストだけ）&lt;br&gt;22番は開けない／送信: 全許可&lt;br&gt;EC2（t4g.micro、nginx＋バックエンド）作成済み" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
           <mxGeometry x="470" y="120" width="330" height="90" as="geometry" />
         </mxCell>
         <mxCell id="pri" value="プライベートサブネット private-a（10.20.11.0/24、1a）・private-c（10.20.12.0/24、1c）&lt;br&gt;ルート: VPC内（local）だけ" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=8;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
