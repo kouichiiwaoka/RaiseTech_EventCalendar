@@ -1,4 +1,4 @@
-# ローカル開発用のMySQL。接続情報は .env から読み込む（.env.example をコピーして作る）。
+# ローカル開発用のMySQL。接続情報は .env から読み込む（項目と例は backend/README.md の「設定（環境変数）」）。
 services:
   mysql:
     image: mysql:9.7.4
