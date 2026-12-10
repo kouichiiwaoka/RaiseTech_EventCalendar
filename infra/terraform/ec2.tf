@@ -13,7 +13,7 @@ resource "aws_s3_bucket" "artifacts" {
   # バケット名は全世界で一意のため、アカウントIDを付ける
   bucket = "${local.name_prefix}-artifacts-${data.aws_caller_identity.current.account_id}"
 
-  # 中身はビルドした実行ファイルだけで、Macから作り直せる。destroyで中身ごと消す
+  # 中身はビルドした実行ファイル・画面のファイル・nginxの設定で、Macから作り直せる。destroyで中身ごと消す
   force_destroy = true
 
   tags = { Name = "${local.name_prefix}-artifacts" }
@@ -120,7 +120,7 @@ resource "aws_instance" "api" {
   vpc_security_group_ids = [aws_security_group.ec2.id]
   iam_instance_profile   = aws_iam_instance_profile.ec2.name
 
-  # NATが無いため、外へ出る経路としてパブリックIPv4を1つ付ける（#71）。停止・起動で値が変わる
+  # NATが無いため、外へ出る経路として起動時にパブリックIPv4を1つ付ける。作成後は下の aws_eip に置き換わる
   associate_public_ip_address = true
 
   # IMDSv2だけを使う。hop limit 1 でコンテナなどからの取得を防ぐ

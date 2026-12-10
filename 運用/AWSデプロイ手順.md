@@ -118,7 +118,9 @@ aws sts get-caller-identity --profile eventcal
 
 書式の確認は`terraform.tfvars`も対象にする。このファイルは秘密の値を書く場所でクロは読まず整形もしないため、出力が`terraform.tfvars`だけなら適合とみなす。`.tf`と`.tftpl`の名前が出たときだけ直す。
 
-`plan`の出力には、CloudFront Functionsのコードとして許可IPが平文で入る。報告やIssueのコメントに、IPを含む行を貼らない（`aws cloudfront get-function`の結果も同じ）。
+許可IPは変数を`sensitive`にしているため、`plan`の出力では`(sensitive value)`と伏せられる。`aws cloudfront get-function`の結果には平文で入るため、報告やIssueのコメントに貼らない。
+
+Terraformのコードを変えたときは、`apply`の前に`/check-terraform-quality`スキルで書式・文法・差分・Lint・セキュリティを確かめる。
 
 ## バックエンドの配置
 
