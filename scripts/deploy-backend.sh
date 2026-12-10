@@ -3,6 +3,7 @@
 # 使い方：リポジトリのルートで scripts/deploy-backend.sh
 # AWSプロファイル eventcal を使う。EC2とバケットはTerraformが付けた名前から探す（terraform output は使わない）。
 # 配置後に /api/health が成功しなければ、前の実行ファイルへ戻して終了コード1で終わる。
+# 確認はnginxを通さず8081番へ直接行う（画面を配置するまでnginxは動かないため）。
 set -euo pipefail
 
 PROFILE=eventcal
@@ -36,18 +37,21 @@ aws s3 cp --profile "$PROFILE" --region "$REGION" --only-show-errors "$workdir/e
 cat > "$workdir/remote.json" <<EOF
 {"commands":[
 "set -euo pipefail",
+"init_rc=0; timeout 240 cloud-init status --wait > /dev/null || init_rc=\$?",
+"if [ \$init_rc = 124 ]; then echo 'EC2の初期設定（cloud-init）が終わりません。時間をおいてやり直してください' >&2; exit 1; fi",
+"if [ \$init_rc != 0 ]; then echo 'EC2の初期設定（cloud-init）に問題が出ています。配置は続けます' >&2; fi",
 "cd /opt/eventcal",
 "aws s3 cp --only-show-errors --region $REGION s3://$bucket/$key eventcal-api.new",
 "chmod 0755 eventcal-api.new",
 "if [ -f eventcal-api ]; then cp -p eventcal-api eventcal-api.prev; fi",
 "mv -f eventcal-api.new eventcal-api",
 "systemctl reset-failed eventcal-api || true",
-"healthy() { for i in \$(seq 1 30); do if curl -fsS http://127.0.0.1/api/health; then echo; return 0; fi; sleep 2; done; return 1; }",
+"healthy() { for i in \$(seq 1 30); do if curl -fsS --max-time 5 http://127.0.0.1:8081/api/health; then echo; return 0; fi; sleep 2; done; return 1; }",
 "systemctl restart eventcal-api || true",
 "if healthy; then echo DEPLOY_OK; exit 0; fi",
 "echo 'ヘルスチェックに失敗しました' >&2",
 "journalctl -u eventcal-api -n 30 --no-pager >&2 || true",
-"if [ ! -f eventcal-api.prev ]; then echo '戻す先がありません。サービスを止めます' >&2; systemctl stop eventcal-api || true; exit 1; fi",
+"if [ ! -f eventcal-api.prev ]; then echo '戻す先がありません。サービスを止めます' >&2; systemctl stop eventcal-api || true; mv -f eventcal-api eventcal-api.failed; exit 1; fi",
 "echo '前の実行ファイルへ戻します（DBのマイグレーションは戻りません）' >&2",
 "mv -f eventcal-api.prev eventcal-api",
 "systemctl reset-failed eventcal-api || true",
@@ -63,7 +67,8 @@ command_id="$(aws ssm send-command --profile "$PROFILE" --region "$REGION" \
   --comment "deploy eventcal backend" --parameters "file://$workdir/remote.json" \
   --timeout-seconds 600 --query Command.CommandId --output text)"
 
-# EC2側は取得・再起動・ヘルス確認（最大60秒）・戻しで数分かかる。終わりの状態になるまで最長10分待つ
+# EC2側は初期設定の待ち（作った直後だけ、最長4分）・取得・再起動・ヘルス確認（接続拒否が続くと約60秒）・
+# 戻しで数分かかる。終わりの状態になるまで最長10分待つ
 status=Pending
 for _ in $(seq 1 120); do
   sleep 5

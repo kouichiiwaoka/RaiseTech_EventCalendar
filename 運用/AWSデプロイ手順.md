@@ -41,7 +41,7 @@ EC2の中の構成は次のとおり。初回起動時のuser_data（`infra/terr
 
 | 物 | 内容 |
 |---|---|
-| nginx | 80番で受け、`/api/`を127.0.0.1:8081へ転送する。それ以外は404（画面の配置は次の段） |
+| nginx | パッケージを入れるだけで、起動も自動起動の登録もしない。設定は`infra/nginx/nginx.conf`だけにあり、`scripts/deploy-frontend.sh`が置いて起動する |
 | systemdの`eventcal-api` | 専用ユーザー`eventcal`で`/opt/eventcal/start.sh`を動かす。再起動時も自動で起動し、失敗したら5秒後に再起動する |
 | `/opt/eventcal/start.sh` | Secrets Managerからユーザー名とパスワードを読み、環境変数にだけ置いて実行ファイルへ置き換わる。パスワードはファイル・ログに残さない |
 | `/etc/eventcal/eventcal.env` | 秘密を含まない設定（DBの接続先、シークレットのARN、CA証明書のパス） |
@@ -70,7 +70,9 @@ NATゲートウェイは費用がかかるため作らない。CloudFrontのプ�
 
 秘密のヘッダーの値が変わる`apply`の後は、必ず`scripts/deploy-frontend.sh`を実行する。CloudFrontは新しい値を送る一方、EC2のnginxは古い値を持ったままになり、画面もAPIもすべて403になる。許可IPの変更だけの`apply`では再配置は要らない。
 
-EC2を作り直した場合は、`scripts/deploy-backend.sh`→`scripts/deploy-frontend.sh`の順で実行する。逆にすると、画面の配置の最後に行う`/api/health`の確認が通らず`DEPLOY_OK_API_DOWN`になり、配置に失敗した場合は巻き戻しの成否も正しく判定できない。user_dataで作られるnginxの設定は`/api/`を転送するだけで秘密のヘッダーを確かめないため、画面を配置するまでは、他人のCloudFrontを経由した通信でも`/api/`が通る状態になる（セキュリティグループはCloudFrontからの通信だけを通す）。
+user_dataの変更は`lifecycle`で無視するため、普通の`apply`ではEC2は作り直されない。EC2だけを作り直すときは`terraform -chdir=infra/terraform apply -replace=aws_instance.api`を使う。EC2の中のファイルとログは消え、両方の配置が終わるまで公開環境は使えない。DB（RDS）、EIP、秘密のヘッダーの値は変わらない。
+
+EC2を作り直した場合は、`scripts/deploy-backend.sh`と`scripts/deploy-frontend.sh`の両方を実行する。順序はどちらが先でもよい。画面を配置するまでnginxは動かず、80番は何も受けない。画面を先に配置すると、APIがまだ無いため`DEPLOY_OK_API_DOWN`と表示されるが、配置は成功している。両方を配置したら`scripts/check-ec2.sh header`で、nginxからバックエンドまでの経路とヘッダーの確認が働くことを確かめる。
 
 ## 準備
 
@@ -126,7 +128,7 @@ EC2を作った後と、バックエンドを変えた後に、リポジトリ�
 scripts/deploy-backend.sh
 ```
 
-Linux（arm64）向けにビルドしてS3へ置き、Session Managerの`send-command`でEC2に取得・再起動させる。再起動後に`/api/health`が成功しなければ、前の実行ファイルへ戻し、前の版が応答するかを確かめて失敗で終わる（出力の`ROLLBACK_OK`か`ROLLBACK_FAILED`で分かる）。戻す先が無いとき（初回）は、サービスを止めて失敗で終わる。EC2側の処理は最長10分待つ。
+Linux（arm64）向けにビルドしてS3へ置き、Session Managerの`send-command`でEC2に取得・再起動させる。EC2を作った直後は、初期設定（cloud-init）が終わるのを待ってから始める。再起動後に`http://127.0.0.1:8081/api/health`（nginxを通さない）が成功しなければ、前の実行ファイルへ戻し、前の版が応答するかを確かめて失敗で終わる（出力の`ROLLBACK_OK`か`ROLLBACK_FAILED`で分かる）。戻す先が無いとき（初回）は、サービスを止め、実行ファイルを`/opt/eventcal/eventcal-api.failed`へ移して失敗で終わる。移すのは、EC2の再起動で動かない版が起動することと、次の配置で戻す先として扱われることを防ぐため。EC2側の処理は最長10分待つ。
 
 起動時にgooseが未適用のマイグレーションを適用する。実行ファイルを前の版へ戻してもDBのテーブルは戻らないため、テーブルを変えるマイグレーションを含む版で失敗した場合、前の版でも動かないことがある。`send-command`の内容と出力はAWS側の実行履歴に残るため、秘密の値をコマンドに書かない。
 
@@ -138,16 +140,16 @@ EC2を作った後と、画面またはnginxの設定（`infra/nginx/nginx.conf`
 scripts/deploy-frontend.sh
 ```
 
-画面をビルドし、nginxの設定と`infra/nginx/install-on-ec2.sh`と一緒にS3へ置き、`send-command`でEC2に取得・反映させる。EC2の中では次の順で進む。
+画面をビルドし、nginxの設定と`infra/nginx/install-on-ec2.sh`と一緒にS3へ置き、`send-command`でEC2に取得・反映させる。EC2の中では、初期設定（cloud-init）が終わるのを待ってから次の順で進む。
 
 1. 画面のファイルを`/usr/share/nginx/eventcal/releases/<日時>`へ展開し、`index.html`があることを確かめる
 2. SSMパラメータから秘密のヘッダーの値を読み、nginxのmapを作業用フォルダ`/root/eventcal-deploy`に作る（値は表示しない）
 3. 置き換える前に、新しい設定とヘッダーのmapを`nginx -t`で検査する
-4. ヘッダーのmap（`/etc/nginx/eventcal/origin-header.conf`）、`/etc/nginx/nginx.conf`、`current`の指す版を入れ替えて`reload`する
-5. プライベートIP宛に`/index.html`を取得し、ヘッダー無しで403、正しい値で200になることを確かめる。`127.0.0.1`宛はヘッダーの確認の例外になるため使わない
+4. ヘッダーのmap（`/etc/nginx/eventcal/origin-header.conf`）、`/etc/nginx/nginx.conf`、`current`の指す版を入れ替えて`reload`する。初回はnginxが止まっているため、ここで起動する
+5. プライベートIP宛に`/index.html`を取得し、ヘッダー無しで403、正しい値で200になることを確かめる。`127.0.0.1`宛はヘッダーの確認の例外になるため使わない。確かめた後に自動起動を登録する
 6. `/api/health`が応答することを確かめる
 
-3までに失敗したときは、動いている設定と版を変えずに終了コード1で終わる。4と5で失敗したときは、前の設定・前のヘッダーの値・前の版へ戻して`reload`し直し、終了コード1で終わる（出力の`ROLLBACK_OK`か`ROLLBACK_FAILED`で分かる）。6だけが失敗したときは、原因がバックエンド側にあるため画面の配置を確定させ、`DEPLOY_OK_API_DOWN`と表示する。
+3までに失敗したときは、動いている設定と版を変えずに終了コード1で終わる。4と5で失敗したときは、前の設定・前のヘッダーの値・前の版へ戻して`reload`し直し、終了コード1で終わる（出力の`ROLLBACK_OK`か`ROLLBACK_FAILED`で分かる）。初回は戻す先がパッケージの既定の設定で、ヘッダーを確かめずに公開されてしまうため、nginxを止めて自動起動も外し、終了コード1で終わる（`FIRST_DEPLOY_STOPPED`。止められなかったときは`FIRST_DEPLOY_STOP_FAILED`）。6だけが失敗したときは、原因がバックエンド側にあるため画面の配置を確定させ、`DEPLOY_OK_API_DOWN`と表示する。
 
 ### 秘密のヘッダーの値の置き場所
 
@@ -167,7 +169,7 @@ scripts/deploy-frontend.sh
 
 ## EC2の中の確認
 
-決まった確認は、EC2に入らずリポジトリのルートで`scripts/check-ec2.sh <項目名>`を実行する。読み取りと応答の確認だけで、何も変更しない。
+決まった確認は、EC2に入らずリポジトリのルートで`scripts/check-ec2.sh <項目名>`を実行する。読み取りと応答の確認だけで、何も変更しない。画面を配置するまではnginxが止まっているため、`status`は`nginx: inactive`になり、`health`と`header`は応答を得られない。
 
 | 項目名 | 確認すること |
 |---|---|
@@ -186,7 +188,7 @@ aws ssm start-session --profile eventcal --region ap-northeast-1 --target <イ�
 
 | 確認すること | コマンド |
 |---|---|
-| APIの状態 | `curl http://127.0.0.1/api/health` |
+| APIの状態 | `curl http://127.0.0.1:8081/api/health`（nginxを通すときは`:8081`を外す） |
 | 画面が返るか | `curl -I http://127.0.0.1/index.html` |
 | 秘密のヘッダーの確認が働くか | `curl -o /dev/null -w '%{http_code}\n' http://<プライベートIP>/api/health`（403になる。`127.0.0.1`は例外のため200） |
 | 配置した版 | `ls -l /usr/share/nginx/eventcal/current` |
