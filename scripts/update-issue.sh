@@ -54,11 +54,11 @@ edit_body() {
   done <<< "$body"
 
   if [ "$mode" = check ] && [ "$found" -eq 0 ]; then
-    echo "「## $heading」に未チェックの項目が見つかりません: - [ ] $text" >&2
+    echo "「## ${heading}」に未チェックの項目が見つかりません: - [ ] $text" >&2
     exit 1
   fi
   if [ "$mode" = add ] && [ "$last" -lt 0 ]; then
-    echo "「## $heading」にチェックリストがありません" >&2
+    echo "「## ${heading}」にチェックリストがありません" >&2
     exit 1
   fi
   out=""
@@ -86,19 +86,19 @@ case "$action" in
     edit_body check "${5:-進み具合}"
     gh issue comment "$issue" --body-file "$file"
     printf '%s' "$out" | gh issue edit "$issue" --body-file -
-    echo "#$issue の「$text」にチェックを付けました"
+    echo "#$issue の「${text}」にチェックを付けました"
     ;;
   check)
     [ "$#" -le 4 ] || usage
     edit_body check "${4:-進み具合}"
     printf '%s' "$out" | gh issue edit "$issue" --body-file -
-    echo "#$issue の「$text」にチェックを付けました"
+    echo "#$issue の「${text}」にチェックを付けました"
     ;;
   add-item)
     [ "$#" -le 4 ] || usage
     edit_body add "${4:-作業の順番}"
     printf '%s' "$out" | gh issue edit "$issue" --body-file -
-    echo "#$issue に「$text」を追記しました"
+    echo "#$issue に「${text}」を追記しました"
     ;;
   comment)
     [ "$#" -eq 3 ] || usage

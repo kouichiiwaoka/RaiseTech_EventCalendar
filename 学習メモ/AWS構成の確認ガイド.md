@@ -1,6 +1,6 @@
 # AWS構成の確認ガイド — Terraformで作った物をAWSコンソールで確かめる
 
-更新日：2026年12月7日
+更新日：2026年12月8日
 
 この資料は、インフラを学び始めた人向けに、TerraformでAWSに作った物を説明します。あわせて、AWSコンソール（ブラウザの管理画面）のどこを見れば「何ができて、何ができないか」を確かめられるかをまとめます。構成の正本は[技術構成書第2.2節](../技術構成書.md#22-公開環境aws)、認証の設定・コマンドの手順・費用は[AWSデプロイ手順](../運用/AWSデプロイ手順.md)、アプリ側の仕組みは[アプリ全体の仕組み](アプリ全体の仕組み.md)を参照してください。
 
@@ -8,36 +8,38 @@ Terraformのファイルは[infra/terraform/](../infra/terraform/)にありま�
 
 > コンソールは「見る」ためだけに使います。作成・変更・削除はTerraformで行います。コンソールで設定を変えると、Terraformのファイルと実物がずれ、次の`terraform apply`で元に戻されたり、思わぬ変更が起きたりします。
 
-2026年12月7日の時点で作ってあるのは、ネットワーク（第3章）、RDS（第4章）、EC2（第5章）です。CloudFrontは、作った段でこの資料に章を足します。
+2026年12月8日の時点で、公開環境は一通りできています。ネットワーク（第3章）、RDS（第4章）、EC2（第5章）、CloudFrontとアクセス制限（第6章）です。
 
 ## 1. 全体の図
 
-![AWS構成図（ネットワークの段）](図/AWS構成図.svg)
+![AWS構成図（公開環境）](図/AWS構成図.svg)
 
 図の元データは[AWS構成図.drawio](図/AWS構成図.drawio)です。draw.ioで編集したら、同じ内容を`AWS構成図.svg`に書き出し直します。下は同じ構成を文字で表したものです。
 
 ```text
-利用者のPC
+利用者のPC（ブラウザ・MCPサーバー）
    │ HTTPS
    ▼
-CloudFront（後の段で作る）
-   │ HTTP 80 … CloudFrontからの通信だけ通す
+CloudFront xxxx.cloudfront.net … 許可したIP以外は403（CloudFront Functions）
+   │ HTTP 80 ＋ 秘密のヘッダー … CloudFrontからの通信だけ通す
    ▼
 インターネットゲートウェイ（VPCの出入口）
    │
 VPC 10.20.0.0/16（このプロジェクト専用のネットワーク）
  ├─ パブリックサブネット 10.20.1.0/24（1a）… インターネットへの経路あり
- │    └─ EC2（ec2のSG）… 作成済み。nginx＋バックエンド。22番は開けず、Session Managerで入る
+ │    └─ EC2（ec2のSG、EIP）… nginxが画面を返し、/api/ をバックエンドへ渡す。
+ │          │                    秘密のヘッダーが無い通信は403。22番は開けず、Session Managerで入る
  │          │  3306番（MySQL）
  │          ▼  ※「ec2のSGが付いたサーバーから」だけ許可
  └─ プライベートサブネット 10.20.11.0/24（1a）・10.20.12.0/24（1c）… インターネットへの経路なし
       └─ RDS for MySQL（rdsのSG）… 1aに作成済み
 ```
 
-ポイントは次の2つです。
+ポイントは次の3つです。
 
 - EC2は外から届く場所（パブリック）、RDSは外から届かない場所（プライベート）に置きます。
-- 通信を許可するかどうかは、セキュリティグループ（SG）という許可リストで決めます。ネットワークの段では、本体より先にSGだけを作っています。
+- 通信を許可するかどうかは、セキュリティグループ（SG）という許可リストで決めます。
+- 入口はCloudFrontだけです。IPの制限（CloudFront Functions）、SGのプレフィックスリスト、nginxの秘密のヘッダーの3つで、他の経路をふさいでいます。
 
 ## 2. 用語（この資料で使うもの）
 
@@ -53,6 +55,13 @@ VPC 10.20.0.0/16（このプロジェクト専用のネットワーク）
 | セキュリティグループ（SG） | サーバーやDBに付ける通信の許可リスト。書いていない通信はすべて拒否される。行きを許可すれば、その返事は自動で通る |
 | プレフィックスリスト | IPアドレスの範囲をまとめた一覧。CloudFrontの送信元の一覧はAWSが管理し、自動で更新される |
 | タグ | リソースに付ける名札。`Project = raisetech-eventcal`で、前の課題（TaskManager）と費用を分ける |
+| CloudFront | AWSの配信の仕組み。世界中の拠点で受けて、後ろのサーバー（オリジン）へ渡す。HTTPSの証明書が最初から付く |
+| ディストリビューション | CloudFrontの設定のまとまり。`xxxx.cloudfront.net`の名前が1つ割り当てられる |
+| 動作（ビヘイビア） | パスごとの扱いの設定。このプロジェクトは`/api/*`と、それ以外（画面）の2つ |
+| CloudFront Functions | CloudFrontの入口で動く小さなJavaScript。ここで接続元のIPを見て、許可外なら403を返す |
+| オリジン | CloudFrontが中身を取りに行く先。このプロジェクトではEC2 |
+| EIP（Elastic IP） | 固定のパブリックIPv4アドレス。EC2を停止・起動してもアドレスが変わらない |
+| SSMパラメータストア | 設定値の置き場。`SecureString`にすると暗号化して保存され、EC2はIAMロールの権限で読む |
 
 ## 3. ネットワーク（#71）
 
@@ -93,12 +102,12 @@ ap-northeast-1bは新しいリソースを作れないAZのため使いません
 
 ### 3-3. できること・できないこと
 
-下はSGとルートの設定から決まる結果です。CloudFrontはまだ無いため、CloudFrontを通る行はCloudFrontを作った段で確かめます。それ以外の行は、EC2を作った段で実際に確かめました。
+下はSGとルートの設定から決まる結果です。どの行も実際に確かめました（CloudFrontを通る行は#78で確認）。
 
 | 操作 | 結果 | 理由（コンソールのどこで分かるか） |
 |---|---|---|
 | CloudFrontからEC2の80番へ届く | できる | ec2のSGの受信ルールのソースがCloudFrontのプレフィックスリスト |
-| 自分のPCから直接EC2の80番を開く | できない | 受信ルールのソースにPCのIPがない。CloudFrontを通す |
+| 自分のPCから直接EC2の80番を開く | できない（応答なし） | 受信ルールのソースにPCのIPがない。CloudFrontを通す |
 | SSH（22番）で接続する | できない | ec2のSGに22番の行がない。Session Managerで入る |
 | EC2からインターネットへ出る | できる（パブリックIPv4を付けている） | public-rtに0.0.0.0/0 → IGW、送信が全許可。NATが無いため、パブリックIPv4が無いと出られない |
 | EC2からRDSの3306番へ接続する | できる | rdsのSGの受信ルールのソースがec2のSG |
@@ -138,11 +147,11 @@ TLSなしでEC2から接続すると「Connections using insecure transport are 
 
 | 作った物 | 名前 | 設定の要点 |
 |---|---|---|
-| EC2 | `raisetech-eventcal-api` | Amazon Linux 2023（arm64）、`t4g.micro`、public-a。パブリックIPv4を1つ付ける（NATが無く、外へ出る経路がこれだけのため）。キーペアなし |
-| IAMロール | `raisetech-eventcal-ec2` | EC2が使う権限。Session Managerでの接続、DBのシークレット1件の読み取り、S3から実行ファイルの取得だけを許す |
-| S3バケット | `raisetech-eventcal-artifacts-...` | Macでビルドした実行ファイルをEC2へ渡す置き場。非公開 |
+| EC2 | `raisetech-eventcal-api` | Amazon Linux 2023（arm64）、`t4g.micro`、public-a。EIPを1つ付ける（NATが無く、外へ出る経路がこれだけのため。CloudFrontのオリジン名を固定する役割もある）。キーペアなし |
+| IAMロール | `raisetech-eventcal-ec2` | EC2が使う権限。Session Managerでの接続、DBのシークレット1件の読み取り、S3から実行ファイルと画面のファイルの取得、秘密のヘッダーのSSMパラメータ1件の読み取りだけを許す |
+| S3バケット | `raisetech-eventcal-artifacts-...` | Macでビルドした実行ファイルと画面のファイルをEC2へ渡す置き場。非公開 |
 
-EC2の中では、nginxが80番で受けて`/api/`をバックエンド（127.0.0.1:8081）へ渡します。バックエンドは起動するたびにSecrets Managerからパスワードを読み、TLSでRDSへ接続し、gooseでテーブルを作ります。パスワードはファイルに書かず、プロセスの中にだけ持ちます。
+EC2の中では、nginxが80番で受けて、画面のファイルを返し、`/api/`をバックエンド（127.0.0.1:8081）へ渡します。バックエンドは起動するたびにSecrets Managerからパスワードを読み、TLSでRDSへ接続し、gooseでテーブルを作ります。パスワードはファイルに書かず、プロセスの中にだけ持ちます。
 
 ### 5-2. AWSコンソールで確認する場所
 
@@ -155,7 +164,60 @@ EC2の中では、nginxが80番で受けて`/api/`をバックエンド（127.0.
 | Secrets Manager → `rds!db-...` →「ローテーション」 | 間隔が1000日 | パスワードはめったに変わらない。変わった後はバックエンドの再起動が要る |
 | S3 → `raisetech-eventcal-artifacts-...` →「アクセス許可」 | パブリックアクセスをすべてブロックが「オン」 | 実行ファイルは外から取れない |
 
-## 6. Terraformの書き方のメモ
+## 6. CloudFrontとアクセス制限（#78）
+
+### 6-1. Terraformで作った物
+
+CloudFrontは[cloudfront.tf](../infra/terraform/cloudfront.tf)、EIPは[ec2.tf](../infra/terraform/ec2.tf)にあります。CloudFrontは個人利用の量なら無料利用枠に収まる見込みで、EIPは月約3.65USDです（EC2に自動で付いていたパブリックIPv4が解放されるため、合計は増えません）。
+
+| 作った物 | 名前 | 設定の要点 |
+|---|---|---|
+| ディストリビューション | コメントが`raisetech-eventcal public environment` | `xxxx.cloudfront.net`の名前とAWS管理の証明書。HTTPは301でHTTPSへ転送。IPv6では受けない。価格クラスは日本を含む`PriceClass_200` |
+| 既定の動作 | — | 画面のファイル。`Managed-CachingOptimized`でキャッシュする |
+| `/api/*`の動作 | — | `Managed-CachingDisabled`でキャッシュしない。`Managed-AllViewerExceptHostHeader`で本文・クエリ・ヘッダー（Hostを除く）をそのまま渡し、POST・PUT・DELETEも許す |
+| 関数 | `raisetech-eventcal-viewer-ip` | 接続元のIPv4が許可一覧に無ければ403。2つの動作の両方に付ける |
+| 秘密のヘッダー | `/raisetech-eventcal/origin-header`（SSMパラメータ） | Terraformが48文字の英数字を生成し、CloudFrontがEC2への通信に付ける。nginxはこの値が無い通信を403にする |
+| EIP | `raisetech-eventcal-api` | EC2のアドレスを固定する。CloudFrontのオリジンはこのDNS名 |
+
+### 6-2. 3つの関門
+
+中身が返るまでに3つの関門があり、どれか1つでも通らなければ403か無応答になります。
+
+| 関門 | 止める相手 | 仕組み |
+|---|---|---|
+| 1. CloudFront Functions | 許可していないIPからの接続 | 入口でIPを見て403を返す。許可するIPは`terraform.tfvars`の変数 |
+| 2. セキュリティグループ | CloudFrontを通らない直接の接続 | 80番をCloudFrontのプレフィックスリストからだけ開ける。届かないので応答もない |
+| 3. nginxの秘密のヘッダー | 他人が作ったCloudFrontからの接続 | 決まった値のヘッダーが無い通信を403にする。EC2の中の`127.0.0.1`だけは例外（自分のヘルス確認のため） |
+
+関門2と3を分けている理由は、CloudFrontの送信元のアドレスの範囲はAWSの利用者なら誰でも使えるため、SGだけでは範囲の中からの通信を区別できない点です。そこで、自分のCloudFrontだけが知っている値をヘッダーに付けて区別します。
+
+### 6-3. AWSコンソールで確認する場所
+
+| 見る場所 | 確認すること | 分かること |
+|---|---|---|
+| CloudFront → ディストリビューション → 「全般」 | ディストリビューションドメイン名が`xxxx.cloudfront.net`、SSL証明書が既定のCloudFrontの証明書 | 証明書を自分で用意しなくてもHTTPSが使える |
+| 同じ画面の「オリジン」 | オリジンドメインが`ec2-<アドレス>.ap-northeast-1.compute.amazonaws.com`、プロトコルがHTTPのみ、カスタムヘッダーが1件 | EC2へはHTTPで渡し、秘密のヘッダーを付けている |
+| 同じ画面の「動作」 | 2行（`/api/*`と既定）。どちらもビューワーリクエストに`raisetech-eventcal-viewer-ip`が関連付けられている | どのパスでもIPの確認が働く |
+| `/api/*`の動作を開く | キャッシュポリシーが`CachingDisabled`、オリジンリクエストポリシーが`AllViewerExceptHostHeader`、許可するメソッドにPOST・DELETEが含まれる | APIはキャッシュされず、追加・削除も通る |
+| CloudFront → 関数 → `raisetech-eventcal-viewer-ip` | ステージがライブ。コードに許可IPの一覧が入っている（この画面にIPが出るため、画面の共有に注意） | 配信されている版を確認できる |
+| EC2 → Elastic IP | `raisetech-eventcal-api`がインスタンスに関連付け済み | 停止・起動でアドレスが変わらない |
+| Systems Manager → パラメータストア → `/raisetech-eventcal/origin-header` | 型が`SecureString`。値は開かない | 秘密のヘッダーの置き場所 |
+
+### 6-4. できること・できないこと
+
+どの行も#78で実際に確かめました。
+
+| 操作 | 結果 | 確かめ方 |
+|---|---|---|
+| 許可したIPのブラウザで`https://xxxx.cloudfront.net/`を開く | できる | 画面が表示され、予定の追加・編集・削除ができる |
+| 許可していないIPから開く | できない（403） | EC2の中から同じURLへ接続すると403になる（EC2のアドレスは許可一覧に無い） |
+| HTTPで開く | HTTPSへ転送される（301） | `curl -I http://xxxx.cloudfront.net/` |
+| 自分のPCからEC2のアドレスへ直接つなぐ | できない（応答なし） | `curl --max-time 5 http://<EIPのアドレス>/api/health`がタイムアウトする |
+| 秘密のヘッダーが無い通信、値が違う通信 | できない（403） | EC2の中からプライベートIP宛に接続すると403 |
+| APIの応答がキャッシュされる | されない | 予定を追加した直後の一覧に反映され、`age`ヘッダーが付かない |
+| 画面のファイルがキャッシュされる | される（`/assets/`は1年、`index.html`とfaviconは毎回確認） | `curl -I`で`cache-control`を見る |
+
+## 7. Terraformの書き方のメモ
 
 ### SGのルールを別のリソースで書く理由
 

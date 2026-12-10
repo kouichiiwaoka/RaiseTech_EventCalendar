@@ -17,5 +17,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.75"
     }
+    # CloudFrontからEC2への秘密のヘッダーの値を作る（cloudfront.tf）
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.7"
+    }
   }
 }

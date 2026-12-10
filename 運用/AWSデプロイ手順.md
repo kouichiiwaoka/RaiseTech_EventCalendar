@@ -4,6 +4,8 @@
 
 ## 現在作成済みのもの
 
+使わない期間は、費用を抑えるため`infra/terraform`を`destroy`することがある。下の表は`apply`すると作られる物で、今あるかどうかは`terraform -chdir=infra/terraform state list`で確かめる（何も出なければ`destroy`済み）。
+
 2026年12月7日に`network.tf`のネットワークを作成した（#71）。どれも無料のリソースで、月額は0USD。
 
 | リソース | 内容 |
@@ -30,9 +32,9 @@
 
 | リソース | 内容 |
 |---|---|
-| EC2`raisetech-eventcal-api` | Amazon Linux 2023（arm64）、`t4g.micro`、パブリックサブネット（1a）、パブリックIPv4を1つ（停止・起動で値が変わる）、キーペアなし、IMDSv2だけ、ルートボリュームはgp3で暗号化あり |
-| IAMロール`raisetech-eventcal-ec2` | Session Manager（`AmazonSSMManagedInstanceCore`）、RDSのシークレット1件の読み取り、S3バケットの`backend/`の下の取得 |
-| S3バケット`raisetech-eventcal-artifacts-<アカウントID>` | バックエンドの実行ファイルの受け渡し用。非公開。destroyで中身ごと消える |
+| EC2`raisetech-eventcal-api` | Amazon Linux 2023（arm64）、`t4g.micro`、パブリックサブネット（1a）、パブリックIPv4を1つ（EIPで固定する。下の#78の節）、キーペアなし、IMDSv2だけ、ルートボリュームはgp3で暗号化あり |
+| IAMロール`raisetech-eventcal-ec2` | Session Manager（`AmazonSSMManagedInstanceCore`）、RDSのシークレット1件の読み取り、S3バケットの`backend/`と`frontend/`の下の取得、秘密のヘッダーのSSMパラメータ1件の読み取り |
+| S3バケット`raisetech-eventcal-artifacts-<アカウントID>` | バックエンドの実行ファイル、画面のファイル、nginxの設定の受け渡し用。非公開。destroyで中身ごと消える |
 | シークレットのローテーション設定 | RDSのシークレットの自動ローテーションの間隔を上限の1000日にする |
 
 EC2の中の構成は次のとおり。初回起動時のuser_data（`infra/terraform/templates/user_data.sh.tftpl`）で作る。
@@ -49,7 +51,26 @@ user_dataは初回起動時に1回だけ動く。`lifecycle`でAMIとuser_data�
 
 バックエンドは起動時に1回だけパスワードを読む。ローテーションの間隔は1000日にしたが、ローテーションや手動でのパスワード変更の後は、`sudo systemctl restart eventcal-api`で読み直すまで新しいDB接続が失敗する。DBにはマスターユーザー`eventcal_admin`で接続している。
 
-NATゲートウェイは費用がかかるため作らない。CloudFrontのプレフィックスリストはセキュリティグループの規則数を約55件分使うため、EC2のグループに443番などを足すときは別のグループに分ける。NATが無いため、EC2はパブリックIPv4を付けないと外へ出られず、Session Manager・パッケージの取得・Secrets Managerが使えない。EC2にはパブリックIPv4を1つ付けている（月約3.6USD）。OSの中ではsshdが22番を待ち受けているが、セキュリティグループで閉じ、キーペアも付けないため接続できない。セキュリティグループの名前と説明は変えると作り直しになるため変えない。
+NATゲートウェイは費用がかかるため作らない。CloudFrontのプレフィックスリストはセキュリティグループの規則数を約55件分使うため、EC2のグループに443番などを足すときは別のグループに分ける。NATが無いため、EC2はパブリックなアドレスを付けないと外へ出られず、Session Manager・パッケージの取得・Secrets Managerが使えない。EC2にはEIPを1つ付けている（下の#78の節。月約3.65USD）。OSの中ではsshdが22番を待ち受けているが、セキュリティグループで閉じ、キーペアも付けないため接続できない。セキュリティグループの名前と説明は変えると作り直しになるため変えない。
+
+2026年12月8日に`cloudfront.tf`のCloudFrontと、EC2のアドレスを固定するEIPを作成した（#78）。EIPは月約3.65USDだが、EC2に自動で付いていたパブリックIPv4が解放されるため、EC2の節の金額から増えない。CloudFrontとCloudFront Functionsは個人利用の量なら無料利用枠に収まる見込みで、標準のSSMパラメータは無料。
+
+| リソース | 内容 |
+|---|---|
+| CloudFront`raisetech-eventcal-cdn` | `xxxx.cloudfront.net`の名前とAWS管理の証明書でHTTPSを提供する。HTTPは301でHTTPSへ転送する。IPの制限をIPv4だけで扱うためIPv6では受けない。価格クラスは日本を含む`PriceClass_200` |
+| 既定の動作 | 画面のファイル。`Managed-CachingOptimized`でキャッシュする。オリジンリクエストポリシーは付けない |
+| `/api/*`の動作 | `Managed-CachingDisabled`でキャッシュせず、`Managed-AllViewerExceptHostHeader`でクエリ・本文・ヘッダー（Hostを除く）をそのまま送る。PUT・POST・PATCH・DELETEを許す |
+| CloudFront Functions`raisetech-eventcal-viewer-ip` | 接続元のIPv4が`allowed_viewer_ips`に無ければ403を返す。両方の動作に付けている |
+| SSMパラメータ`/raisetech-eventcal/origin-header` | CloudFrontがEC2へ付ける秘密のヘッダーの値（`SecureString`）。Terraformが48文字の英数字で生成し、EC2が配置のときだけ読む |
+| EIP`raisetech-eventcal-api` | EC2のアドレスを停止・起動で変わらないようにする。CloudFrontのオリジンはこのDNS名（`ec2-<アドレス>.ap-northeast-1.compute.amazonaws.com`） |
+
+公開環境の名前は`terraform -chdir=infra/terraform output cloudfront_domain_name`で分かる。`destroy`して作り直すと変わるため、文書には書かない。
+
+許可するIPは`terraform.tfvars`の`allowed_viewer_ips`に書く（IPv4のアドレスだけ。CIDRとIPv6は使えない）。利用者のIPが変わったら書き換えて`apply`する。更新するまでブラウザ・MCPのどちらからも使えない。空にすると全員が403になるため、変数の検査で止まる。
+
+秘密のヘッダーの値が変わる`apply`の後は、必ず`scripts/deploy-frontend.sh`を実行する。CloudFrontは新しい値を送る一方、EC2のnginxは古い値を持ったままになり、画面もAPIもすべて403になる。許可IPの変更だけの`apply`では再配置は要らない。
+
+EC2を作り直した場合は、`scripts/deploy-backend.sh`→`scripts/deploy-frontend.sh`の順で実行する。逆にすると、画面の配置の最後に行う`/api/health`の確認が通らず`DEPLOY_OK_API_DOWN`になり、配置に失敗した場合は巻き戻しの成否も正しく判定できない。user_dataで作られるnginxの設定は`/api/`を転送するだけで秘密のヘッダーを確かめないため、画面を配置するまでは、他人のCloudFrontを経由した通信でも`/api/`が通る状態になる（セキュリティグループはCloudFrontからの通信だけを通す）。
 
 ## 準備
 
@@ -93,6 +114,10 @@ aws sts get-caller-identity --profile eventcal
 
 `plan`には`-out`を付けない。計画ファイルには秘密の値が平文で入ることがある。`apply`の前に、作成・変更・削除されるもの、置き換えの有無、月額の目安を報告する（CLAUDE.md）。
 
+書式の確認は`terraform.tfvars`も対象にする。このファイルは秘密の値を書く場所でクロは読まず整形もしないため、出力が`terraform.tfvars`だけなら適合とみなす。`.tf`と`.tftpl`の名前が出たときだけ直す。
+
+`plan`の出力には、CloudFront Functionsのコードとして許可IPが平文で入る。報告やIssueのコメントに、IPを含む行を貼らない（`aws cloudfront get-function`の結果も同じ）。
+
 ## バックエンドの配置
 
 EC2を作った後と、バックエンドを変えた後に、リポジトリのルートで実行する。
@@ -105,9 +130,53 @@ Linux（arm64）向けにビルドしてS3へ置き、Session Managerの`send-co
 
 起動時にgooseが未適用のマイグレーションを適用する。実行ファイルを前の版へ戻してもDBのテーブルは戻らないため、テーブルを変えるマイグレーションを含む版で失敗した場合、前の版でも動かないことがある。`send-command`の内容と出力はAWS側の実行履歴に残るため、秘密の値をコマンドに書かない。
 
+## 画面の配置
+
+EC2を作った後と、画面またはnginxの設定（`infra/nginx/nginx.conf`）を変えた後に、リポジトリのルートで実行する。
+
+```bash
+scripts/deploy-frontend.sh
+```
+
+画面をビルドし、nginxの設定と`infra/nginx/install-on-ec2.sh`と一緒にS3へ置き、`send-command`でEC2に取得・反映させる。EC2の中では次の順で進む。
+
+1. 画面のファイルを`/usr/share/nginx/eventcal/releases/<日時>`へ展開し、`index.html`があることを確かめる
+2. SSMパラメータから秘密のヘッダーの値を読み、nginxのmapを作業用フォルダ`/root/eventcal-deploy`に作る（値は表示しない）
+3. 置き換える前に、新しい設定とヘッダーのmapを`nginx -t`で検査する
+4. ヘッダーのmap（`/etc/nginx/eventcal/origin-header.conf`）、`/etc/nginx/nginx.conf`、`current`の指す版を入れ替えて`reload`する
+5. プライベートIP宛に`/index.html`を取得し、ヘッダー無しで403、正しい値で200になることを確かめる。`127.0.0.1`宛はヘッダーの確認の例外になるため使わない
+6. `/api/health`が応答することを確かめる
+
+3までに失敗したときは、動いている設定と版を変えずに終了コード1で終わる。4と5で失敗したときは、前の設定・前のヘッダーの値・前の版へ戻して`reload`し直し、終了コード1で終わる（出力の`ROLLBACK_OK`か`ROLLBACK_FAILED`で分かる）。6だけが失敗したときは、原因がバックエンド側にあるため画面の配置を確定させ、`DEPLOY_OK_API_DOWN`と表示する。
+
+### 秘密のヘッダーの値の置き場所
+
+値は次の場所にある。どれも開かない・表示しない・共有しない。スクリプトと`send-command`に渡すのはパラメータの名前だけで、値は渡さない。
+
+| 場所 | 入る理由 |
+|---|---|
+| Terraformのstate | 値をTerraformで生成するため |
+| SSMパラメータ`/raisetech-eventcal/origin-header` | EC2が配置のときに読むため。暗号化して保存される |
+| CloudFrontのオリジンの設定（カスタムヘッダー） | EC2への通信に付けるため。コンソールのオリジンの編集画面と`aws cloudfront get-distribution`の結果に平文で出る |
+| EC2の`/etc/nginx/eventcal/origin-header.conf` | nginxが照合するため。rootだけが読める（`0600`） |
+| EC2の`/root/eventcal-deploy` | 配置の検査と確認、巻き戻しに使うため。1つ前の値の控えも入る。rootだけが入れるフォルダ（`0700`）で、配置のたびに上書きする |
+
+### 残った版の片付け
+
+版は`releases/`に残り続ける。配置に失敗して一度も使われなかった版も残る。ルートボリュームは8GBのため、増えすぎたらこうくんがSession Managerで入り、`current`が指す版と、戻す先にする1つ前の版を除いた古いフォルダを消す。どれが使われているかは`ls -l /usr/share/nginx/eventcal/current`で分かる。
+
 ## EC2の中の確認
 
-22番は開けないため、Session Managerで入る。Macに[Session Managerプラグイン](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)が必要。
+決まった確認は、EC2に入らずリポジトリのルートで`scripts/check-ec2.sh <項目名>`を実行する。読み取りと応答の確認だけで、何も変更しない。
+
+| 項目名 | 確認すること |
+|---|---|
+| `status` | nginxの設定の検査と、nginx・`eventcal-api`の稼働状態 |
+| `health` | `127.0.0.1`の`/api/health`の応答 |
+| `header` | プライベートIP宛で、ヘッダーなし・誤った値・正しい値の応答（403・403・200になる）。画面の配置の後に使う |
+| `cloudfront` | EC2からCloudFront経由の応答（EC2のアドレスは許可していないため403になる） |
+
+それ以外を見るときは、22番を開けていないためSession Managerで入る。Macに[Session Managerプラグイン](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)が必要。
 
 ```bash
 aws ssm start-session --profile eventcal --region ap-northeast-1 --target <インスタンスID>
@@ -118,6 +187,9 @@ aws ssm start-session --profile eventcal --region ap-northeast-1 --target <イ�
 | 確認すること | コマンド |
 |---|---|
 | APIの状態 | `curl http://127.0.0.1/api/health` |
+| 画面が返るか | `curl -I http://127.0.0.1/index.html` |
+| 秘密のヘッダーの確認が働くか | `curl -o /dev/null -w '%{http_code}\n' http://<プライベートIP>/api/health`（403になる。`127.0.0.1`は例外のため200） |
+| 配置した版 | `ls -l /usr/share/nginx/eventcal/current` |
 | サービスの状態とログ | `systemctl status eventcal-api`、`journalctl -u eventcal-api` |
 | 初回起動時の設定の結果 | `cloud-init status --long`、`/var/log/cloud-init-output.log` |
 
