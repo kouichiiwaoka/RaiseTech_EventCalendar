@@ -34,7 +34,7 @@ resource "aws_subnet" "public" {
   availability_zone = local.public_subnet.az
   cidr_block        = local.public_subnet.cidr
 
-  # パブリックIPv4は有料のため自動では付けない。EC2の段で付け方を決める
+  # パブリックIPv4は有料のため自動では付けない。EC2の側で付ける（ec2.tf）
   map_public_ip_on_launch = false
 
   tags = { Name = "${local.name_prefix}-public-a" }
