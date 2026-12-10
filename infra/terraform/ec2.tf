@@ -70,6 +70,20 @@ data "aws_iam_policy_document" "ec2_app" {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.artifacts.arn}/backend/*"]
   }
+  # 画面のファイルとnginxの設定（scripts/deploy-frontend.sh で置く）
+  statement {
+    sid       = "GetFrontendFiles"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.artifacts.arn}/frontend/*"]
+  }
+  # 秘密のヘッダー（cloudfront.tf のSSMパラメータ）。AmazonSSMManagedInstanceCore に含まれるかは
+  # バージョンによるため、対象を1件に絞って明示する。既定の鍵（aws/ssm）での復号はキーポリシーが
+  # kms:ViaService で許すため、kms:Decrypt は足さない
+  statement {
+    sid       = "GetOriginHeaderParameter"
+    actions   = ["ssm:GetParameter"]
+    resources = [aws_ssm_parameter.origin_header.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "ec2_app" {
@@ -140,6 +154,20 @@ resource "aws_instance" "api" {
 
   # シークレットのローテーション間隔を延ばしてから起動する
   depends_on = [aws_secretsmanager_secret_rotation.db_master]
+}
+
+# CloudFrontのオリジンに使う名前を、停止・起動で変わらないようにする（#75の引き継ぎ）。
+# 付けると自動で付いたIPv4は解放され、料金は同じ（1時間0.005USD）。EC2が止まっている間も課金される。
+# associate_public_ip_address は true のまま変えない（変えるとEC2の作り直し）。
+# EIPだけを外すと外へ出る経路を失うため、外さない（環境ごとの destroy は止めないよう prevent_destroy は付けない）。
+resource "aws_eip" "api" {
+  domain = "vpc"
+  tags   = { Name = "${local.name_prefix}-api" }
+}
+
+resource "aws_eip_association" "api" {
+  allocation_id = aws_eip.api.id
+  instance_id   = aws_instance.api.id
 }
 
 output "ec2_instance_id" {

@@ -1,0 +1,19 @@
+// CloudFront Functions（viewer-request）。接続元のIPv4が許可一覧に無ければ403を返す。
+// 一覧は Terraform の変数 allowed_viewer_ips から埋め込む。
+// 本文を付けないとブラウザが白い画面になり、原因が分からないため、短い説明を返す。
+var allowed = ${allowed_ips};
+
+function handler(event) {
+  if (allowed.indexOf(event.viewer.ip) === -1) {
+    return {
+      statusCode: 403,
+      statusDescription: 'Forbidden',
+      headers: {
+        'content-type': { value: 'text/plain; charset=utf-8' },
+        'cache-control': { value: 'no-store' }
+      },
+      body: 'このアドレスからは利用できません。許可した接続元だけが使えます。\n'
+    };
+  }
+  return event.request;
+}

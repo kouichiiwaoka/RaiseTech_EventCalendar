@@ -1,11 +1,14 @@
 <mxfile host="drawio">
-  <diagram id="network" name="ネットワーク（#71）">
+  <diagram id="network" name="公開環境（#71・#73・#75・#78）">
     <mxGraphModel dx="1000" dy="700" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="900" pageHeight="560" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="cf" value="CloudFront&lt;br&gt;（後の段で作る）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#f5f5f5;strokeColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="40" y="60" width="150" height="60" as="geometry" />
+        <mxCell id="cf" value="CloudFront&lt;br&gt;xxxx.cloudfront.net（HTTPS）&lt;br&gt;許可したIP以外は403" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="30" y="55" width="170" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="pc" value="利用者のPC&lt;br&gt;ブラウザ・MCPサーバー" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="30" y="185" width="170" height="56" as="geometry" />
         </mxCell>
         <mxCell id="vpc" value="VPC raisetech-eventcal-vpc&lt;br&gt;10.20.0.0/16（ap-northeast-1）" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=8;fillColor=none;strokeColor=#8C4FFF;strokeWidth=2;" vertex="1" parent="1">
           <mxGeometry x="260" y="20" width="600" height="500" as="geometry" />
@@ -14,25 +17,31 @@
           <mxGeometry x="230" y="65" width="170" height="50" as="geometry" />
         </mxCell>
         <mxCell id="pub" value="パブリックサブネット public-a&lt;br&gt;10.20.1.0/24（1a）&lt;br&gt;ルート: 0.0.0.0/0 → IGW" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=8;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
-          <mxGeometry x="440" y="50" width="390" height="190" as="geometry" />
+          <mxGeometry x="440" y="50" width="390" height="205" as="geometry" />
         </mxCell>
-        <mxCell id="sgec2" value="SG raisetech-eventcal-ec2&lt;br&gt;受信: 80番（CloudFrontのプレフィックスリストだけ）&lt;br&gt;22番は開けない／送信: 全許可&lt;br&gt;EC2（t4g.micro、nginx＋バックエンド）作成済み" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
-          <mxGeometry x="470" y="120" width="330" height="90" as="geometry" />
+        <mxCell id="sgec2" value="SG raisetech-eventcal-ec2&lt;br&gt;受信: 80番（CloudFrontのプレフィックスリストだけ）&lt;br&gt;22番は開けない／送信: 全許可&lt;br&gt;EC2（t4g.micro、EIPで固定）nginx＝画面＋/api/転送&lt;br&gt;nginxは秘密のヘッダーが無い通信を403にする" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="470" y="120" width="340" height="110" as="geometry" />
         </mxCell>
         <mxCell id="pri" value="プライベートサブネット private-a（10.20.11.0/24、1a）・private-c（10.20.12.0/24、1c）&lt;br&gt;ルート: VPC内（local）だけ" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=8;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
-          <mxGeometry x="290" y="300" width="540" height="190" as="geometry" />
+          <mxGeometry x="290" y="310" width="540" height="180" as="geometry" />
         </mxCell>
-        <mxCell id="sgrds" value="SG raisetech-eventcal-rds&lt;br&gt;受信: 3306番（EC2のSGからだけ）／送信: なし&lt;br&gt;RDS for MySQL 9.7.4（db.t4g.micro、1a）作成済み" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
-          <mxGeometry x="470" y="380" width="330" height="80" as="geometry" />
+        <mxCell id="sgrds" value="SG raisetech-eventcal-rds&lt;br&gt;受信: 3306番（EC2のSGからだけ）／送信: なし&lt;br&gt;RDS for MySQL 9.7.4（db.t4g.micro、1a）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="470" y="385" width="340" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="e0" value="HTTPS" style="endArrow=classic;html=1;" edge="1" parent="1" source="pc" target="cf">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e1" value="" style="endArrow=classic;html=1;" edge="1" parent="1" source="cf" target="igw">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e2" value="HTTP 80" style="endArrow=classic;html=1;" edge="1" parent="1" source="igw" target="sgec2">
+        <mxCell id="e2" value="HTTP 80＋秘密のヘッダー" style="endArrow=classic;html=1;" edge="1" parent="1" source="igw" target="sgec2">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e3" value="MySQL 3306" style="endArrow=classic;html=1;" edge="1" parent="1" source="sgec2" target="sgrds">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="note" value="入口はCloudFrontだけ。IPの制限・SGのプレフィックスリスト・nginxの秘密のヘッダーの3つで、他の経路をふさいでいる" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="20" y="530" width="760" height="20" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

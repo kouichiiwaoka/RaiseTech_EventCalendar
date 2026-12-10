@@ -33,17 +33,17 @@ stop_port() {
   local port=$1 name=$2 pids pid sent=false
   pids=$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
   if [ -z "$pids" ]; then
-    echo "$name（$port番）：動いていません"
+    echo "${name}（${port}番）：動いていません"
     return
   fi
   for pid in $pids; do
     if in_repo "$pid"; then
       # 調べた後に終わっていた場合なども、残りの停止を続ける
       if kill -TERM "$pid" 2>/dev/null; then
-        echo "$name（$port番）：PID $pid に SIGTERM を送りました"
+        echo "${name}（${port}番）：PID $pid に SIGTERM を送りました"
         sent=true
       else
-        echo "$name（$port番）：PID $pid に SIGTERM を送れませんでした（既に終わった可能性）"
+        echo "${name}（${port}番）：PID $pid に SIGTERM を送れませんでした（既に終わった可能性）"
       fi
     fi
   done
@@ -52,7 +52,7 @@ stop_port() {
     lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 || return 0
     sleep 0.5
   done
-  echo "$name（$port番）：まだ待ち受けています（lsof -nP -iTCP:$port -sTCP:LISTEN で確かめてください）" >&2
+  echo "${name}（${port}番）：まだ待ち受けています（lsof -nP -iTCP:$port -sTCP:LISTEN で確かめてください）" >&2
 }
 
 stop_port 8081 "バックエンド"

@@ -9,7 +9,9 @@
 set -u
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "git のリポジトリの中で実行してください" >&2; exit 64; }
-if [ "$PWD" != "$root" ]; then
+# ルートからの相対位置で判定する。パスの文字列を比べると、呼び出し側が渡した表記の
+# 大文字小文字が実体と違う場合（/Users/<利用者>/desktop/... など）に一致しない
+if [ -n "$(git rev-parse --show-prefix 2>/dev/null)" ]; then
   echo "リポジトリのルートで実行してください: $root" >&2
   exit 64
 fi

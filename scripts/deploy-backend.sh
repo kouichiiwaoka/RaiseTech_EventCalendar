@@ -57,7 +57,7 @@ cat > "$workdir/remote.json" <<EOF
 ]}
 EOF
 
-echo "EC2（$instance）で配置と再起動をします"
+echo "EC2（${instance}）で配置と再起動をします"
 command_id="$(aws ssm send-command --profile "$PROFILE" --region "$REGION" \
   --instance-ids "$instance" --document-name AWS-RunShellScript \
   --comment "deploy eventcal backend" --parameters "file://$workdir/remote.json" \
@@ -76,10 +76,18 @@ for _ in $(seq 1 120); do
 done
 aws ssm get-command-invocation --profile "$PROFILE" --region "$REGION" \
   --command-id "$command_id" --instance-id "$instance" \
-  --query '[StandardOutputContent,StandardErrorContent]' --output text
+  --query '[StandardOutputContent,StandardErrorContent]' --output text || true
 
-if [ "$status" != "Success" ]; then
-  echo "配置に失敗しました（$status）" >&2
-  exit 1
-fi
+case "$status" in
+  Success) ;;
+  Pending|InProgress|Delayed)
+    echo "状態が確定しませんでした（${status}）。EC2の中ではまだ動いている可能性があります。次で確かめてください：" >&2
+    echo "  aws ssm get-command-invocation --profile $PROFILE --region $REGION --command-id $command_id --instance-id $instance" >&2
+    exit 1
+    ;;
+  *)
+    echo "配置に失敗しました（${status}）" >&2
+    exit 1
+    ;;
+esac
 echo "配置しました"

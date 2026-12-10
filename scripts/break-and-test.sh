@@ -38,7 +38,7 @@ backup="$backup_dir/original"
 cp -p "$target" "$backup" || { echo "控えを作れません" >&2; exit 1; }
 git diff > "$backup_dir/diff-before"
 git status --porcelain > "$backup_dir/status-before"
-echo "== 控え: $backup（戻せなかった場合はここから戻す）"
+echo "== 控え: ${backup}（戻せなかった場合はここから戻す）"
 
 restored=0
 restore() {
@@ -57,7 +57,7 @@ if ! cp "$broken" "$target"; then
   echo "壊した内容で置き換えられません" >&2
   exit 1
 fi
-echo "== 壊した内容で実行: $*（$workdir）"
+echo "== 壊した内容で実行: $*（${workdir}）"
 (cd "$workdir" && "$@")
 test_status=$?
 
@@ -77,5 +77,5 @@ if [ "$test_status" -eq 0 ]; then
   echo "== 壊してもテストが成功しました。テストが実装の動きを確かめていません" >&2
   exit 2
 fi
-echo "== 壊すとテストが失敗しました（終了コード $test_status）。戻した状態でテストを実行し、成功を確かめてください"
+echo "== 壊すとテストが失敗しました（終了コード ${test_status}）。戻した状態でテストを実行し、成功を確かめてください"
 exit 0
