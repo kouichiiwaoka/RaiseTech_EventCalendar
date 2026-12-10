@@ -18,7 +18,7 @@ description: event_calendar（RaiseTech_EventCalendar）の機能追加・修正
 5. テストが失敗を見つけられることを確かめる（第3章「テストが失敗を見つけられることを確かめる」）。
    - 不具合の修正：先にテストを書き、直す前のコードで失敗することを確かめてから直し、成功を確かめる。
    - 新しい機能：完了条件に直結する高優先度の項目について、壊した内容のファイルを作業用の一時ディレクトリに作り、[scripts/break-and-test.sh](../../../scripts/break-and-test.sh) で「壊す→テスト→必ず戻す→元どおりか確認」を行う。その後、戻した状態でテストが成功することを確かめる。
-6. DBを使うテストは第6章に従う。クロは`.env`を読めないため、コンテナの状態を確かめ、こうくんに接続先の確認と`-v`付きのコマンドの実行を依頼する。貼られた結果で`--- PASS`と`--- SKIP`を確認し、スキップを成功に数えない。
+6. DBを使うテストは第6章に従う。コンテナの状態を確かめ、クロが [scripts/test-backend.sh](../../../scripts/test-backend.sh) を`-v`付きで実行する。スクリプトが使えないときだけ、こうくんに実行を依頼する。結果の`--- PASS`と`--- SKIP`を確認し、スキップを成功に数えない。
 7. 失敗したら第8章に従って原因を分類し、記録してから修正・再実行する。修正後は項目表を更新して影響する項目だけを再実行し、計画が大きく変わったら独立レビューをやり直す。
 8. 結果を第4章・第8章の形でIssue・PRと作業報告に残す。単体テスト、DBを使うテスト、curl、画面の目視を分けて書き、未確認と残るリスクを明記する。
 
@@ -27,5 +27,5 @@ description: event_calendar（RaiseTech_EventCalendar）の機能追加・修正
 カテゴリAPIの入力検証を変えた場合：
 
 - 単体テスト（`internal/category`の`TestPrepare`）の既存ケースを読み、足りない境界（30文字 / 31文字、空白のみ、色の候補外など）を追加する。`go test -count=1 ./...`はクロが`backend/`で実行する。
-- APIテストは`TestCategoryErrors`が中心になる。DBを使うので、`-run '^TestCategoryErrors$'`を付けたコマンドで、こうくんに実行を依頼する。
+- APIテストは`TestCategoryErrors`が中心になる。DBを使うので、クロが`scripts/test-backend.sh -v -run '^TestCategoryErrors$' ./internal/api/`をリポジトリのルートで実行する。
 - 件数のSQLを確かめる`TestCategoryUsageAndDelete`は、前回のPASSがIssue・PRに残っていて依存箇所が変わっていなければ省略の候補にする。記録が無ければ不足を明記して実行する。

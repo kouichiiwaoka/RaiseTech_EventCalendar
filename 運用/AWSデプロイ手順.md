@@ -2,9 +2,9 @@
 
 公開環境（[技術構成書第2.2節](../技術構成書.md#22-公開環境aws)）をTerraformで作る・変える・消すときの手順。実行のルール（承認が要る操作、読んではいけないファイル）は [CLAUDE.md](../CLAUDE.md) の「AWSへのデプロイ」が正本。
 
-## 現在作成済みのもの
+## Terraformで作るもの
 
-使わない期間は、費用を抑えるため`infra/terraform`を`destroy`することがある。下の表は`apply`すると作られる物で、今あるかどうかは`terraform -chdir=infra/terraform state list`で確かめる（何も出なければ`destroy`済み）。
+2026年12月10日の時点では`destroy`済みで、公開環境は動いていない（stateの置き場所のS3バケットは残している）。使わない期間は、費用を抑えるため`infra/terraform`を`destroy`する。下の表は`apply`すると作られる物で、日付は最初に作成した日を指す。今あるかどうかは`terraform -chdir=infra/terraform state list`で確かめる（何も出なければ`destroy`済み）。
 
 2026年12月7日に`network.tf`のネットワークを作成した（#71）。どれも無料のリソースで、月額は0USD。
 
@@ -213,7 +213,7 @@ terraform -chdir=infra/bootstrap plan -var-file=../terraform/terraform.tfvars
 
 ### stateのバックアップ
 
-手でのコピーはしない。バケットのバージョニングで`apply`のたびに前のstateが版として残り、90日後に消える。暗号化され、公開はブロックしている。stateにはRDSのパスワードは入らない（Secrets Managerで管理する）が、後の段で秘密が入ることに備え、ファイルを開かない・表示しない・共有しない。
+手でのコピーはしない。バケットのバージョニングで`apply`のたびに前のstateが版として残り、90日後に消える。暗号化され、公開はブロックしている。stateにRDSのパスワードは入らない（Secrets Managerで管理する）が、秘密のヘッダーの値が平文で入る。ファイルを開かない・表示しない・共有しない。
 
 誤った変更から戻すときは、AWSコンソールのS3でバケットの「バージョンを表示」から前の版を選び、こうくんが戻す。戻した後に`plan`を実行し、意図した状態になることを確かめる。stateの置き場所（backend）を変えるときは、こうくんに確認してから行う（CLAUDE.md）。
 

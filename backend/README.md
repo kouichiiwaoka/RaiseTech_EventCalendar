@@ -284,6 +284,7 @@ backend/
 ├── internal/mcpserver/ MCPのツール定義とAPIの呼び出し
 ├── internal/category/ カテゴリ名の正規化と入力検証
 ├── internal/event/    予定の入力の正規化と検証、日時の形式
+├── internal/textutil/ 見えない文字の判定など、文字列の共通処理
 ├── internal/dbconn/   MySQLの接続文字列の組み立て
 ├── internal/db/       sqlcの生成コード
 │   └── queries/       sqlcに渡すSQL
