@@ -37,64 +37,112 @@
 | データベース | MySQL 9.7 |
 | 公開環境 | AWS（CloudFront、EC2、RDS）、Terraform |
 
-選んだ理由と構成図は[技術構成書](技術構成書.md)にあります。
+選んだ理由は[技術構成書](技術構成書.md)にあります。
 
-## ローカルで動かす
+## AWSで動かす
+
+アプリはAWSの東京リージョンで動きます。ブラウザとMCPサーバーはどちらもCloudFrontのURLへHTTPSで接続し、CloudFrontは許可したIPアドレスからの通信だけをEC2へ渡します。EC2ではnginxが画面のファイルを返し、`/api`への通信をGoのバックエンドへ転送します。予定はRDSのMySQLに保存します。構成図は[技術構成書](技術構成書.md#22-公開環境aws)にあります。
+
+AWSのリソースはTerraformで作り、バックエンドと画面はスクリプトでEC2へ配置します。費用は月に約33USD（RDS約21USD、EC2約12.4USD）が目安で、使わない期間は環境ごと消して費用を抑えます。
+
+以下のコマンドは、リポジトリのルートで実行します。各手順の詳細と失敗したときの動きは[AWSデプロイ手順](運用/AWSデプロイ手順.md)にあります。
 
 ### 必要なもの
 
-- Go 1.27
-- Node.js（22.18以降の22系、または24.12以降）とnpm
-- Docker Desktop
+- AWSアカウントと、`aws login`が使える版のAWS CLI
+- Terraform 1.17（1.17.2以降）
+- Go 1.27（バックエンドとMCPサーバーのビルドに使う）
+- Node.js（22.18以降の22系、または24.12以降）とnpm（画面のビルドに使う）
 
-起動・停止のスクリプトはmacOSで使う前提です。ほかの環境では、[backend/README.md](backend/README.md)の「手で起動する場合」に従ってください。
+配置のスクリプトはmacOSで使う前提です。
 
 ### 初回の準備
 
-1. リポジトリのルートに`.env`を作り、DBの接続情報を書きます。項目と例は[backend/README.md](backend/README.md)の「設定（環境変数）」にあります。
-2. 画面の依存パッケージを入れます。
+1. AWSにサインインし、使うアカウントにつながっていることを確かめます。
 
    ```sh
+   aws login --profile eventcal
+   aws sts get-caller-identity --profile eventcal
+   ```
+
+2. `infra/terraform/terraform.tfvars.example`を同じフォルダの`terraform.tfvars`へコピーし、アカウントIDと、接続を許可するIPv4アドレスを書きます。
+3. `infra/terraform/backend.hcl.example`を同じフォルダの`backend.hcl`へコピーし、バケット名のアカウントIDを書き換えます。
+4. Terraformのstateを置くS3バケットを作ります。バケットが既にあれば不要です。
+
+   ```sh
+   terraform -chdir=infra/bootstrap init
+   terraform -chdir=infra/bootstrap apply -var-file=../terraform/terraform.tfvars
+   ```
+
+5. Terraformを初期化し、画面の依存パッケージを入れます。
+
+   ```sh
+   terraform -chdir=infra/terraform init -backend-config=backend.hcl
    npm --prefix frontend install
    ```
 
-### 起動と停止
+`terraform.tfvars`と`backend.hcl`はコミットしません。
 
-リポジトリのルートで実行します。起動の2つは動き続けるので、別々のターミナルで実行してください。
+### 公開する
 
-```sh
-scripts/start-backend.sh    # MySQLとバックエンド（127.0.0.1:8081）
-scripts/start-frontend.sh   # 画面（127.0.0.1:5174）
-```
-
-起動したら、ブラウザで <http://127.0.0.1:5174> を開きます。止めるときは次を実行します。データは残ります。
+変更内容を確かめてから、AWSのリソースを作ります。`apply`を実行すると料金がかかり始めます。
 
 ```sh
-scripts/stop-local.sh
+terraform -chdir=infra/terraform plan
+terraform -chdir=infra/terraform apply
 ```
 
-3306・5174・8081番のポートを使います。ほかのアプリが使っていると起動しません。
-
-### Claude Codeから使う
-
-バックエンドを起動した状態で、MCPサーバーをビルドして登録します。
+続けて、バックエンドと画面を配置します。テーブルはバックエンドの起動時に作られます。
 
 ```sh
-cd backend
-go build -o bin/eventcal-mcp ./cmd/mcp
-claude mcp add eventcal -e EVENTCAL_API_BASE_URL=http://127.0.0.1:8081 -- "$PWD/bin/eventcal-mcp"
+scripts/deploy-backend.sh
+scripts/deploy-frontend.sh
 ```
+
+公開環境の名前を次のコマンドで調べ、ブラウザで`https://<表示された名前>/`を開きます。名前は環境を作り直すと変わります。
+
+```sh
+terraform -chdir=infra/terraform output cloudfront_domain_name
+```
+
+### 更新する
+
+| 変えたもの | 実行すること |
+|---|---|
+| バックエンド | `scripts/deploy-backend.sh` |
+| 画面、nginxの設定 | `scripts/deploy-frontend.sh` |
+| 接続を許可するIPアドレス | `terraform.tfvars`の`allowed_viewer_ips`を書き換えて`terraform -chdir=infra/terraform apply` |
+| AWSの構成 | `terraform -chdir=infra/terraform plan`で確かめてから`apply`。EC2を作り直した場合は、配置のスクリプトを2つとも実行する |
+
+### 動いているか確かめる
+
+```sh
+scripts/check-ec2.sh status   # nginxとバックエンドの稼働状態
+scripts/check-ec2.sh health   # APIとDBの接続状態
+```
+
+ブラウザに403と表示されるときは、自分のIPアドレスが許可したものから変わっていないかを確かめます。
+
+### 環境を消す
+
+`destroy`を実行すると、登録した予定とカテゴリもすべて消えます。DBの自動バックアップは取っていないため、元に戻せません。stateを置くS3バケットは残ります。
+
+```sh
+terraform -chdir=infra/terraform destroy
+```
+
+## Claude Codeから使う
+
+MCPサーバーは自分のPCで動き、公開環境のAPIに接続します。リポジトリのルートでビルドし、`xxxx.cloudfront.net`を公開環境の名前に置き換えて登録します。
+
+```sh
+go -C backend build -o bin/eventcal-mcp ./cmd/mcp
+claude mcp add eventcal -e EVENTCAL_API_BASE_URL=https://xxxx.cloudfront.net -- "$PWD/backend/bin/eventcal-mcp"
+```
+
+既に登録してある場合や、環境を作り直して名前が変わった場合は、`claude mcp remove eventcal`を実行してから登録し直します。
 
 登録後は「来週の予定を教えて」「12月18日の15時から1時間、打ち合わせを入れて」のように頼めます。画面には、開いたままでも30秒以内に反映されます。
-
-## テスト
-
-リポジトリのルートで実行します。バックエンドのテストはDBを使うため、先に`scripts/start-backend.sh`でMySQLを起動しておきます。
-
-```sh
-scripts/test-backend.sh     # バックエンドのテスト
-scripts/check-frontend.sh   # 画面の単体テスト・型チェック・lint・ビルド
-```
 
 ## 利用上の制限
 
@@ -115,6 +163,6 @@ scripts/check-frontend.sh   # 画面の単体テスト・型チェック・lint�
 | 画面の配置と操作 | [画面設計書](画面設計書.md) |
 | テーブルの構造 | [データベース設計書](データベース設計書.md) |
 | 技術の選定理由と構成 | [技術構成書](技術構成書.md) |
-| AWSへの公開手順 | [AWSデプロイ手順](運用/AWSデプロイ手順.md) |
+| AWSへの公開手順の詳細 | [AWSデプロイ手順](運用/AWSデプロイ手順.md) |
 | アプリ全体の仕組みの解説 | [アプリ全体の仕組み](学習メモ/アプリ全体の仕組み.md) |
 | 開発の進め方 | [Git運用](運用/Git運用.md)、[テスト運用ルール](運用/テスト運用ルール.md) |
