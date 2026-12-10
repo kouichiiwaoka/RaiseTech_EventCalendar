@@ -3,7 +3,7 @@
 # 使い方：リポジトリのルートで scripts/deploy-frontend.sh
 # AWSプロファイル eventcal を使う。EC2とバケットはTerraformが付けた名前から探す（terraform output は使わない）。
 # EC2の中の処理は infra/nginx/install-on-ec2.sh。設定の検査と、反映した後の画面とAPIの応答の確認まで行い、
-# 失敗したら前の設定・前のヘッダーの値・前の版に戻して終了コード1で終わる。
+# 失敗したら前の設定・前のヘッダーの値・前の版に戻して終了コード1で終わる（初回はnginxを止めて終わる）。
 # 秘密のヘッダーの値はEC2がSSMパラメータから読む。このスクリプトとsend-commandには値を書かない。
 set -euo pipefail
 
@@ -52,8 +52,9 @@ command_id="$(aws ssm send-command --profile "$PROFILE" --region "$REGION" \
   --comment "deploy eventcal frontend" --parameters "file://$workdir/remote.json" \
   --timeout-seconds 300 --query Command.CommandId --output text)"
 
+# EC2側は、作った直後だけ初期設定の完了を最長4分待つ。終わりの状態になるまで最長10分待つ
 status=Pending
-for _ in $(seq 1 60); do
+for _ in $(seq 1 120); do
   sleep 5
   status="$(aws ssm get-command-invocation --profile "$PROFILE" --region "$REGION" \
     --command-id "$command_id" --instance-id "$instance" --query Status --output text 2>/dev/null || echo Pending)"

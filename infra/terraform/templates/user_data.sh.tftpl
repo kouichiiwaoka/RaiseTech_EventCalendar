@@ -71,39 +71,7 @@ PrivateTmp=true
 WantedBy=multi-user.target
 EOF
 
-# nginx：/api/ だけをバックエンドへ転送する。画面の配置とCloudFrontの秘密ヘッダーの確認は次の段で足す
-cat > /etc/nginx/nginx.conf <<'EOF'
-user nginx;
-worker_processes auto;
-error_log /var/log/nginx/error.log notice;
-pid /run/nginx.pid;
-
-events {
-    worker_connections 1024;
-}
-
-http {
-    access_log /var/log/nginx/access.log;
-    server_tokens off;
-
-    server {
-        listen 80 default_server;
-        server_name _;
-
-        location /api/ {
-            proxy_pass http://127.0.0.1:8081;
-            proxy_set_header Host $host;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        }
-
-        location / {
-            return 404;
-        }
-    }
-}
-EOF
-nginx -t
-
+# nginxはここでは起動も自動起動の登録もしない。パッケージの既定の設定は秘密のヘッダーを確かめないため。
+# 設定は infra/nginx/nginx.conf だけにあり、scripts/deploy-frontend.sh が置いて初めて起動する
 systemctl daemon-reload
-systemctl enable --now nginx
 systemctl enable eventcal-api.service
