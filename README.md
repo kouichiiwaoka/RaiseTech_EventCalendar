@@ -30,14 +30,40 @@
 
 ## 使っている技術
 
-| 場所 | 技術 |
+| 場所 | 技術とバージョン |
 |---|---|
-| 画面 | Vue 3、TypeScript、Vite |
-| APIとMCPサーバー | Go |
-| データベース | MySQL 9.7 |
-| 公開環境 | AWS（CloudFront、EC2、RDS）、Terraform |
+| 画面 | Vue 3.5.47、TypeScript 6.0.3、Vite 8.4.1 |
+| APIとMCPサーバー | Go 1.27.4、MCP公式Go SDK 1.9.0 |
+| データベース | MySQL 9.7.4 |
+| 公開環境 | AWS（CloudFront、EC2、RDS）、Terraform 1.17（1.17.2以降）、Terraform用のAWSプロバイダ6.75.0 |
 
-選んだ理由は[技術構成書](技術構成書.md)にあります。
+選んだ理由と、テストなどに使う道具のバージョンは[技術構成書](技術構成書.md)にあります。
+
+## 工夫したところ
+
+アプリを作るだけでなく、作業の進め方と記録の残し方にも力を入れました。
+
+### 計画からテストまでをスキルでつなぐ
+
+Claude Codeのスキルを作り、Issue単位で計画、実装、テスト、仕上げのレビューまでを続けて進められるようにしました。
+
+| 段階 | スキル | 行うこと |
+|---|---|---|
+| 計画と実装 | [plan-and-make](.claude/skills/plan-and-make/SKILL.md) | 仕様と今の実装を照らし合わせて計画を作り、別のAI（サブエージェント）のレビューを受けてから実装する |
+| テスト | [plan-and-run-tests](.claude/skills/plan-and-run-tests/SKILL.md) | 計画で決めたテスト項目を実行する。大事な項目は、わざと実装を壊してテストが失敗することも確かめる |
+| 仕上げ | [review-feature-quality](.claude/skills/review-feature-quality/SKILL.md) | 完成した差分のレビューを受け、文書に反映する |
+
+`plan-and-make`を呼び出すと、残りの2つまで順に進みます。各段階の結果はIssueに残します。
+
+### 親子のIssueで後から追えるようにする
+
+バックエンド、フロントエンド、AWSの作業を分け、機能ごとにIssueを作りました。作業の数が多い[画面の構築](https://github.com/kouichiiwaoka/RaiseTech_EventCalendar/issues/21)と[AWSの環境構築](https://github.com/kouichiiwaoka/RaiseTech_EventCalendar/issues/68)は、親Issueに作業の順番をチェックリストで書き、子Issueを1つずつ進めています。親Issueを開けば、どこまで終わり、次に何をするかが分かります。なぜそう作ったかは、子Issueに残した計画とレビューの記録からたどれます。
+
+### 残った課題を次のIssueへ引き継ぐ
+
+Issueに「引き継ぎ」欄を設け、作業中に見つかった課題や確かめられなかったことを次のIssueへ移しています。次のIssueがまだ無いときは親Issueに書いておき、Issueを作るときに移します。例えば、画面とCloudFrontの作業で残った確認は、[本番公開前の確認](https://github.com/kouichiiwaoka/RaiseTech_EventCalendar/issues/82)のIssueに集め、1件ずつ確かめるか、対応しない理由を書いて終えました。
+
+詳しいルールは[Git運用](運用/Git運用.md)にあります。
 
 ## AWSで動かす
 
@@ -59,26 +85,21 @@ AWSのリソースはTerraformで作り、バックエンドと画面はスク�
 ### 初回の準備
 
 1. AWSにサインインし、使うアカウントにつながっていることを確かめます。
-
    ```sh
-   aws login --profile eventcal
-   aws sts get-caller-identity --profile eventcal
+    aws login --profile eventcal
+    aws sts get-caller-identity --profile eventcal
    ```
-
 2. `infra/terraform/terraform.tfvars.example`を同じフォルダの`terraform.tfvars`へコピーし、アカウントIDと、接続を許可するIPv4アドレスを書きます。
 3. `infra/terraform/backend.hcl.example`を同じフォルダの`backend.hcl`へコピーし、バケット名のアカウントIDを書き換えます。
 4. Terraformのstateを置くS3バケットを作ります。バケットが既にあれば不要です。
-
    ```sh
-   terraform -chdir=infra/bootstrap init
-   terraform -chdir=infra/bootstrap apply -var-file=../terraform/terraform.tfvars
+    terraform -chdir=infra/bootstrap init
+    terraform -chdir=infra/bootstrap apply -var-file=../terraform/terraform.tfvars
    ```
-
 5. Terraformを初期化し、画面の依存パッケージを入れます。
-
    ```sh
-   terraform -chdir=infra/terraform init -backend-config=backend.hcl
-   npm --prefix frontend install
+    terraform -chdir=infra/terraform init -backend-config=backend.hcl
+    npm --prefix frontend install
    ```
 
 `terraform.tfvars`と`backend.hcl`はコミットしません。

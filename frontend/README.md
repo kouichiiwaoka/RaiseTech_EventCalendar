@@ -58,3 +58,49 @@ npm run dev
 | 単体テスト | `npm run test` |
 | 型チェックと公開用のビルド（`dist/`に出力） | `npm run build` |
 | 静的解析（oxlint・ESLint。自動で直せるものは直す） | `npm run lint` |
+
+## フォルダ構成
+
+```text
+frontend/
+├── index.html                       画面の土台のHTML
+├── public/                          そのまま公開するファイル（ファビコン）
+├── src/
+│   ├── main.ts                      Vueを起動する入口
+│   ├── App.vue                      カレンダー画面の全体。各部品とモーダルを組み合わせる
+│   ├── components/                  画面の部品
+│   │   ├── CalendarHeader.vue       ヘッダー（期間の移動、表示の切り替え、各ボタン）
+│   │   ├── MonthGrid.vue            月表示
+│   │   ├── TimeGrid.vue             週表示・日表示
+│   │   ├── EventDetail.vue          予定詳細
+│   │   ├── EventForm.vue            予定の追加・編集
+│   │   ├── RepeatScopeDialog.vue    繰り返し予定の対象範囲の選択
+│   │   ├── DeleteEventDialog.vue    予定の削除確認
+│   │   ├── CategoryManager.vue      カテゴリ管理
+│   │   ├── CategoryDeleteDialog.vue カテゴリの削除確認
+│   │   ├── TrashManager.vue         ゴミ箱
+│   │   ├── RestoreEventDialog.vue   予定の復元確認
+│   │   └── __tests__/               部品のテスト
+│   ├── composables/                 部品で使う状態と処理
+│   │   ├── useCalendarView.ts       表示中の期間と、月・週・日の切り替え
+│   │   ├── useEvents.ts             予定とカテゴリの取得、定期更新
+│   │   ├── useEventDetail.ts        予定詳細で開いている予定
+│   │   └── useEscape.ts             Escで一番上のダイアログを閉じる処理
+│   ├── lib/                         画面の部品を持たない処理
+│   │   ├── api.ts                   APIの呼び出しと型
+│   │   ├── date.ts                  日本時間の日付計算
+│   │   ├── eventLayout.ts           予定をカレンダーのどこに描くかの計算
+│   │   ├── eventDetail.ts           予定詳細の文言
+│   │   ├── eventForm.ts             予定の追加・編集の入力値の扱い
+│   │   ├── categoryColor.ts         カテゴリの色
+│   │   ├── trash.ts                 ゴミ箱と復元確認の文言
+│   │   └── __tests__/               計算と文言のテスト
+│   └── __tests__/                   画面全体のテストと、共通の準備（appTestHelpers.ts）
+├── package.json                     依存パッケージとコマンド
+├── vite.config.ts                   開発サーバー（ポート、/apiの転送）とビルドの設定
+├── vitest.config.ts                 テストの設定
+├── eslint.config.ts                 静的解析の設定（oxlintは.oxlintrc.json）
+└── tsconfig*.json                   TypeScriptの設定
+```
+
+`npm install`で作られる`node_modules/`と、`npm run build`で作られる`dist/`はコミットしません。
