@@ -15,7 +15,7 @@ if [ $# -ne 0 ]; then
 fi
 if lsof -nP -iTCP:5174 -sTCP:LISTEN >/dev/null 2>&1; then
   lsof -nP -iTCP:5174 -sTCP:LISTEN >&2
-  echo "5174番が使用中のため起動しません（使用元は上の一覧。止めるかどうかはこうくんが判断する）" >&2
+  echo "5174番が使用中のため起動しません（使用元は上の一覧。止めるかどうかはオーナーが判断する）" >&2
   exit 1
 fi
 exec npm --prefix frontend run dev

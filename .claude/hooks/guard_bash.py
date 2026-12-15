@@ -585,7 +585,7 @@ class Checker:
                 return
 
     def check_trash(self, args):
-        """macOS 標準の trash（ゴミ箱へ移動）だけを、こうくんの確認つきで許可する。"""
+        """macOS 標準の trash（ゴミ箱へ移動）だけを、オーナーの確認つきで許可する。"""
         paths = [a for a in args if not a.startswith("-")]
         if any(a.startswith("-") for a in args):
             self.deny("trash のオプション指定は禁止（ファイルを1つずつ明示する）")

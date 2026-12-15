@@ -52,7 +52,7 @@ resource "aws_db_instance" "main" {
   username                    = "eventcal_admin"
   manage_master_user_password = true
 
-  # 自動バックアップは使わない（こうくんの決定、2026年12月7日）。destroy・作り直しでデータは戻らない。
+  # 自動バックアップは使わない（オーナーの決定、2026年12月7日）。destroy・作り直しでデータは戻らない。
   # 後で1以上に変えると、変更時にDBが一時停止する
   backup_retention_period = 0
   skip_final_snapshot     = true
