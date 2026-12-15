@@ -100,7 +100,7 @@ resource "aws_iam_instance_profile" "ec2" {
 # ---- DBパスワードのローテーション ----
 
 # RDSが管理するシークレットは既定で7日ごとにパスワードを変える。バックエンドは起動時に1回だけ読むため、
-# 間隔を上限の1000日に延ばす（こうくんの決定、2026年12月7日）。ローテーション後はバックエンドの再起動で読み直す
+# 間隔を上限の1000日に延ばす（オーナーの決定、2026年12月7日）。ローテーション後はバックエンドの再起動で読み直す
 resource "aws_secretsmanager_secret_rotation" "db_master" {
   secret_id          = aws_db_instance.main.master_user_secret[0].secret_arn
   rotate_immediately = false

@@ -21,7 +21,7 @@ fail() {
 [ -f .env ] || fail ".env がありません"
 if lsof -nP -iTCP:8081 -sTCP:LISTEN >/dev/null 2>&1; then
   lsof -nP -iTCP:8081 -sTCP:LISTEN >&2
-  fail "8081番が使用中のため起動しません（使用元は上の一覧。止めるかどうかはこうくんが判断する）"
+  fail "8081番が使用中のため起動しません（使用元は上の一覧。止めるかどうかはオーナーが判断する）"
 fi
 
 if ! docker info >/dev/null 2>&1; then

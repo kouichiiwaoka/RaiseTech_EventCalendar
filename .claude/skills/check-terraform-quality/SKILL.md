@@ -32,7 +32,7 @@ description: event_calendar（RaiseTech_EventCalendar）のinfra/terraform/・in
 - tflintは指摘が無いと何も表示しない。終了コード0を合格とする。
 - `destroy`済みのときは、3の`infra/terraform`は全件が作成になる。変更・削除・置き換えが0件なら合格とする。
 - 削除や置き換えが出たら、消えるデータ（DBの中身、EC2の中のファイルなど）を書く。意図していなければ不合格とする。
-- `terraform init`が済んでいない、またはtflintのプラグインやTrivyの検査定義が無いときは、ダウンロードが要る。取得元と内容をこうくんに伝え、了承を得てから`terraform init`・`tflint --init`を実行するか、Trivyの`--skip-check-update`を外す。
+- `terraform init`が済んでいない、またはtflintのプラグインやTrivyの検査定義が無いときは、ダウンロードが要る。取得元と内容をオーナーに伝え、了承を得てから`terraform init`・`tflint --init`を実行するか、Trivyの`--skip-check-update`を外す。
 
 Trivyの結果は次で取り出す。
 
@@ -55,7 +55,7 @@ jq -r '.Results[]? | .Target as $t | .Misconfigurations[]? | [.Severity, .ID, $t
 
 ## 指摘の採否
 
-1件ずつ「直す」「受け入れる」「保留」に分け、理由を書く。リソースの設定を変える場合と抑制のコメントを書く場合は、先にこうくんに相談する。古くなったコメントの修正は相談せずに行い、報告する。
+1件ずつ「直す」「受け入れる」「保留」に分け、理由を書く。リソースの設定を変える場合と抑制のコメントを書く場合は、先にオーナーに相談する。古くなったコメントの修正は相談せずに行い、報告する。
 
 - 直したら、1から5をやり直す。
 - 恒久的に受け入れるものは、該当箇所のすぐ上に理由と`# trivy:ignore:<ID>`または`# tflint-ignore: <ルール名>`を書く。1回限りの判断はIssueに残す。
